@@ -81,7 +81,6 @@ export function RemoteCursors() {
           </div>
         );
       })}
-      ф
     </>
   );
 }

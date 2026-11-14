@@ -338,6 +338,7 @@ export function Toolbar() {
                 key={color}
                 type="button"
                 aria-label={`Выбрать цвет ${color}`}
+                aria-pressed={penColor === color}
                 onClick={() => setPenColor(color)}
                 className={`h-9 w-9 rounded-full border border-gray-200 transition-transform hover:scale-110 ${penColor === color ? 'ring-2 ring-blue-500 ring-offset-2' : ''}`}
                 style={{ backgroundColor: color }}
@@ -365,15 +366,16 @@ export function Toolbar() {
                 key={width}
                 type="button"
                 title={label}
+                aria-pressed={penWidth === width}
                 onClick={() => setPenWidth(width)}
                 className={`flex h-10 flex-1 items-center justify-center rounded-lg border transition-colors ${penWidth === width ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}
               >
-                <span className="rounded-full bg-gray-800" style={{ width: 22, height: width }} />
+                <span className="rounded-full bg-current" style={{ width: 22, height: width }} />
               </button>
             ))}
           </div>
 
-          <div className="mt-3 flex items-center justify-between gap-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <label htmlFor="pen-opacity" className="text-xs text-gray-500">
               Непрозрачность
             </label>
@@ -385,7 +387,7 @@ export function Toolbar() {
               step="0.1"
               value={penOpacity}
               onChange={(event) => setPenOpacity(Number(event.target.value))}
-              className="w-28 accent-blue-600"
+              className="min-w-0 flex-1 accent-blue-600"
             />
             <span className="w-8 text-right text-xs tabular-nums text-gray-600">
               {Math.round(penOpacity * 100)}%

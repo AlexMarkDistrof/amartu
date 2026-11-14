@@ -66,7 +66,7 @@ export function BoardHistory({ readOnly, onClose }: { readOnly: boolean; onClose
   }
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/30 p-5"
+      className="theme-scope fixed inset-0 z-[110] flex items-center justify-center bg-black/30 p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Снимки холста"

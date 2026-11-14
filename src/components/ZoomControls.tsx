@@ -15,6 +15,7 @@ export function ZoomControls() {
     <div className="absolute bottom-6 right-6 z-50 flex items-center bg-white rounded-xl shadow-lg border border-gray-200 p-1">
       <button
         onClick={zoomOut}
+        aria-label="Уменьшить масштаб"
         className="w-10 h-10 flex items-center justify-center text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
       >
         <svg
@@ -39,6 +40,7 @@ export function ZoomControls() {
 
       <button
         onClick={zoomIn}
+        aria-label="Увеличить масштаб"
         className="w-10 h-10 flex items-center justify-center text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
       >
         <svg

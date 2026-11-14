@@ -11,6 +11,7 @@ import { SyncStatus } from './components/SyncStatus';
 import { BoardHeader } from './components/BoardHeader';
 import { CommentsPanel } from './components/CommentsPanel';
 import { syncConfig } from './lib/config';
+import { Sparkles } from 'lucide-react';
 import { awareness } from './lib/yjs';
 import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
@@ -18,10 +19,12 @@ import { useCanvasStore } from './stores/canvasStore';
 function App({
   readOnly = false,
   title,
+  workspaceId,
   role = 'editor',
 }: {
   readOnly?: boolean;
   title?: string;
+  workspaceId?: string;
   role?: string;
 }) {
   const { contextMenu, setContextMenu, isTemplatesOpen, setTemplatesOpen } = useCanvasStore();
@@ -33,16 +36,22 @@ function App({
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden bg-gray-50 select-none"
+      className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <BoardHeader readOnly={readOnly} title={title} />
+      <BoardHeader readOnly={readOnly} title={title} workspaceId={workspaceId} />
       {!readOnly && <Toolbar />}
       <SyncStatus />
       {!readOnly && <SelectionMenu />}
       {!readOnly && <TextEditor />}
       <ZoomControls />
       <RemoteCursors />
+      <aside className="editor-assistant" aria-label="Будущий помощник">
+        <Sparkles size={17} />
+        <span>
+          Здесь будет помощник<small>Чат появится в будущем обновлении</small>
+        </span>
+      </aside>
       {syncConfig.managed && <CommentsPanel role={role} />}
 
       {!readOnly && contextMenu && (

@@ -1,11 +1,32 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Account, type Board, type Workspace } from '../lib/api';
 import { WorkspaceMembers } from './WorkspaceMembers';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  LayoutGrid,
+  LogOut,
+  Plus,
+  Search,
+  Users,
+  Palette,
+  ChevronRight,
+  Sparkles,
+  Layers3,
+  ArrowRight,
+} from 'lucide-react';
+import { Brand } from './Brand';
+import { ThemePicker, ThemeGallery } from './ThemePicker';
+import { BoardPreview } from './BoardPreview';
 
 export default function Dashboard() {
   const [user, setUser] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
-  const [register, setRegister] = useState(false);
+  const [register, setRegister] = useState(
+    () => new URLSearchParams(window.location.search).get('auth') === 'register',
+  );
+  const [view, setView] = useState<'boards' | 'members' | 'appearance'>('boards');
+  const [creatingBoard, setCreatingBoard] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState('');
   const [boards, setBoards] = useState<Board[]>([]);
@@ -33,7 +54,10 @@ export default function Dashboard() {
     api<{ workspaces: Workspace[] }>('/api/workspaces', { signal: controller.signal })
       .then((data) => {
         setWorkspaces(data.workspaces);
-        setWorkspaceId(data.workspaces[0]?.id || '');
+        const requested = new URLSearchParams(window.location.search).get('workspace');
+        setWorkspaceId(
+          data.workspaces.find((item) => item.id === requested)?.id || data.workspaces[0]?.id || '',
+        );
       })
       .catch((error) => {
         if (!controller.signal.aborted) setError(error.message);
@@ -123,6 +147,7 @@ export default function Dashboard() {
       setUser(null);
       setWorkspaces([]);
       setWorkspaceId('');
+      window.location.assign('/');
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Не удалось выйти.');
     } finally {
@@ -132,211 +157,416 @@ export default function Dashboard() {
 
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const canEdit = workspace && ['owner', 'editor'].includes(workspace.role);
-  const inputClass =
-    'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none';
-  const buttonClass =
-    'rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50';
+  const filteredBoards = boards.filter((board) =>
+    board.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+  );
 
-  return (
-    <main
-      className="min-h-screen bg-slate-50 px-6 py-8 text-slate-800"
-      style={{ fontFamily: 'Inter, sans-serif' }}
-    >
-      <header className="mx-auto mb-10 flex max-w-6xl items-center justify-between gap-4">
-        <a href="/?dashboard=1" className="text-xl font-bold">
-          Amartu
-        </a>
-        {user && (
-          <div className="flex items-center gap-4 text-sm">
-            <span>{user.displayName}</span>
-            <button
-              disabled={busy}
-              onClick={() => void logout()}
-              className="text-gray-500 hover:text-blue-600"
-            >
-              Выйти
-            </button>
+  if (loading)
+    return (
+      <main className="app-loading" role="status">
+        Открываем ваше пространство…
+      </main>
+    );
+
+  if (!user)
+    return (
+      <div className="auth-page">
+        <header className="auth-header">
+          <Brand />
+          <div className="nav-actions">
+            <ThemePicker />
+            <a href="/" className="button-quiet">
+              <ArrowLeft size={14} />
+              На главную
+            </a>
           </div>
-        )}
-      </header>
-      {error && (
-        <div
-          role="alert"
-          className="mx-auto mb-6 max-w-6xl rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-        >
-          {error}
-        </div>
-      )}
-      {loading ? (
-        <p role="status" className="text-center">
-          Загрузка…
-        </p>
-      ) : !user ? (
-        <section className="mx-auto max-w-sm rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
-          <h1 className="mb-6 text-2xl font-semibold">
-            {register ? 'Создать аккаунт' : 'Вход в Amartu'}
-          </h1>
-          <form onSubmit={authenticate} className="flex flex-col gap-4">
-            {register && (
-              <label className="text-sm">
-                Имя
+        </header>
+        <main className="auth-layout">
+          <section className="auth-story">
+            <p className="eyebrow">Место для следующей идеи</p>
+            <h1>
+              Начинается
+              <br />с вас.
+              <br />
+              <span>Растёт вместе.</span>
+            </h1>
+            <p>
+              Создайте пространство, соберите команду
+              <br />и дайте мыслям форму.
+            </p>
+            <BoardPreview compact />
+          </section>
+          <section className="auth-form-card" aria-label={register ? 'Регистрация' : 'Вход'}>
+            <div className="auth-card-heading">
+              <span className="auth-mini-mark">a.</span>
+              <h2>{register ? 'Добро пожаловать в Amartu' : 'Рады видеть вас снова'}</h2>
+              <p>
+                {register ? 'Ваше пространство начинается здесь.' : 'Ваши идеи ждут продолжения.'}
+              </p>
+            </div>
+            {error && (
+              <p role="alert" className="form-error">
+                {error}
+              </p>
+            )}
+            <form onSubmit={authenticate} className="auth-form">
+              {register && (
+                <label>
+                  Как к вам обращаться
+                  <input
+                    name="displayName"
+                    autoComplete="name"
+                    placeholder="Ваше имя"
+                    maxLength={120}
+                    required
+                    className="field"
+                  />
+                </label>
+              )}
+              <label>
+                Email
                 <input
-                  name="displayName"
-                  autoComplete="name"
-                  maxLength={120}
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@company.ru"
+                  maxLength={320}
                   required
-                  className={inputClass}
+                  className="field"
                 />
               </label>
-            )}
-            <label className="text-sm">
-              Email
-              <input
-                name="email"
-                type="email"
-                autoComplete="email"
-                maxLength={320}
-                required
-                className={inputClass}
-              />
-            </label>
-            <label className="text-sm">
-              Пароль
-              <input
-                name="password"
-                type="password"
-                autoComplete={register ? 'new-password' : 'current-password'}
-                minLength={10}
-                maxLength={256}
-                required
-                className={inputClass}
-              />
-            </label>
-            <button disabled={busy} className={buttonClass}>
-              {busy ? 'Подождите…' : register ? 'Зарегистрироваться' : 'Войти'}
+              <label>
+                Пароль
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete={register ? 'new-password' : 'current-password'}
+                  minLength={10}
+                  maxLength={256}
+                  placeholder={register ? 'Минимум 10 символов' : 'Ваш пароль'}
+                  required
+                  className="field"
+                />
+              </label>
+              <button disabled={busy} className="button-primary auth-submit">
+                {busy ? 'Подождите…' : register ? 'Создать аккаунт' : 'Войти в пространство'}
+                <ArrowRight size={16} />
+              </button>
+            </form>
+            <p className="auth-switch">
+              {register ? 'Уже с нами?' : 'Впервые здесь?'}{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setRegister(!register);
+                  setError('');
+                }}
+              >
+                {register ? 'Войти' : 'Создать аккаунт'}
+              </button>
+            </p>
+          </section>
+        </main>
+        <footer className="auth-footer">Amartu · пространство для совместных идей</footer>
+      </div>
+    );
+
+  return (
+    <div className="workspace-app">
+      <aside className="workspace-sidebar">
+        <Brand />
+        <div className="sidebar-workspaces">
+          <p className="sidebar-label">Пространства</p>
+          {workspaces.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setWorkspaceId(item.id);
+                setView('boards');
+                setCreatingBoard(false);
+              }}
+              className={workspaceId === item.id ? 'workspace-choice selected' : 'workspace-choice'}
+            >
+              <span className="workspace-initial">{item.name.slice(0, 1).toLocaleUpperCase()}</span>
+              <span>{item.name}</span>
+              {workspaceId === item.id && <ChevronRight size={14} />}
             </button>
-          </form>
-          <button
-            type="button"
-            onClick={() => {
-              setRegister(!register);
-              setError('');
-            }}
-            className="mt-5 text-sm text-blue-600"
-          >
-            {register ? 'Уже есть аккаунт' : 'Создать аккаунт'}
-          </button>
-        </section>
-      ) : (
-        <div className="mx-auto grid max-w-6xl gap-8 md:grid-cols-[240px_1fr]">
-          <aside>
-            <h2 className="mb-3 font-semibold">Пространства</h2>
-            <nav className="mb-8 flex flex-col gap-2">
-              {workspaces.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setWorkspaceId(item.id)}
-                  className={`rounded-lg px-3 py-2 text-left text-sm ${workspaceId === item.id ? 'bg-blue-100 text-blue-700' : 'hover:bg-gray-100'}`}
-                >
-                  {item.name}
-                </button>
-              ))}
-            </nav>
-            <form onSubmit={createWorkspace} className="flex flex-col gap-3">
-              <h2 className="font-semibold">Новое пространство</h2>
+          ))}
+          <details className="create-workspace" open={workspaces.length === 0 || undefined}>
+            <summary>
+              <Plus size={14} /> Новое пространство
+            </summary>
+            <form onSubmit={createWorkspace}>
+              <label className="sr-only" htmlFor="workspace-name">
+                Название пространства
+              </label>
               <input
+                id="workspace-name"
                 name="name"
-                placeholder="Название"
-                aria-label="Название пространства"
+                placeholder="Название пространства"
                 required
                 maxLength={120}
-                className={inputClass}
+                className="field"
               />
+              <label className="sr-only" htmlFor="workspace-slug">
+                Адрес пространства
+              </label>
               <input
+                id="workspace-slug"
                 name="slug"
                 placeholder="team-name"
-                aria-label="Адрес пространства"
                 pattern="[a-z0-9][a-z0-9-]{2,63}"
                 title="От 3 до 64 строчных латинских букв, цифр или дефисов"
                 required
-                className={inputClass}
+                className="field"
               />
-              <button disabled={busy} className={buttonClass}>
-                Создать
+              <button disabled={busy} className="button-primary">
+                Создать пространство
               </button>
             </form>
-          </aside>
-          <section>
-            <h1 className="mb-5 text-2xl font-semibold">
-              {workspace?.name || 'Создайте первое пространство'}
-            </h1>
-            {workspace && (
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Найти доску"
-                aria-label="Найти доску"
-                className={`${inputClass} mb-5`}
-              />
-            )}
-            {canEdit && (
-              <form onSubmit={createBoard} className="mb-6 flex gap-3">
-                <input
-                  name="title"
-                  placeholder="Название новой доски"
-                  aria-label="Название новой доски"
-                  required
-                  maxLength={240}
-                  className={inputClass}
-                />
-                <button disabled={busy} className={`${buttonClass} whitespace-nowrap`}>
-                  Создать доску
-                </button>
-              </form>
-            )}
-            {boardsLoading ? (
-              <p role="status">Загрузка досок…</p>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2">
-                {boards
-                  .filter((board) =>
-                    board.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-                  )
-                  .map((board) => (
+          </details>
+        </div>
+        <nav className="workspace-navigation" aria-label="Навигация рабочего пространства">
+          <button className={view === 'boards' ? 'selected' : ''} onClick={() => setView('boards')}>
+            <LayoutGrid size={17} /> Мои доски {workspace && <small>{boards.length}</small>}
+          </button>
+          <button
+            className={view === 'members' ? 'selected' : ''}
+            onClick={() => setView('members')}
+          >
+            <Users size={17} /> Участники
+          </button>
+          <button
+            className={view === 'appearance' ? 'selected' : ''}
+            onClick={() => setView('appearance')}
+          >
+            <Palette size={17} /> Оформление
+          </button>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-assistant">
+            <Sparkles size={16} />
+            <div>
+              Здесь будет помощник<small>В одном из следующих обновлений</small>
+            </div>
+          </div>
+          <div className="account-row">
+            <span className="account-avatar">
+              {user.displayName.slice(0, 1).toLocaleUpperCase()}
+            </span>
+            <div>
+              <strong>{user.displayName}</strong>
+              <small>{user.email}</small>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              disabled={busy}
+              onClick={() => void logout()}
+              title="Выйти из аккаунта"
+              aria-label="Выйти из аккаунта"
+            >
+              <LogOut size={16} />
+            </button>
+          </div>
+        </div>
+      </aside>
+      <div className="workspace-body">
+        <header className="workspace-topbar">
+          <div className="workspace-breadcrumb">
+            <a href="/">Amartu</a>
+            <ChevronRight size={13} />
+            <span>{workspace?.name || 'Ваше пространство'}</span>
+          </div>
+          <div className="nav-actions">
+            <ThemePicker />
+            <a href="/" className="button-quiet">
+              Главная <ArrowUpRight size={13} />
+            </a>
+          </div>
+        </header>
+        <main className="workspace-main theme-scope">
+          {error && (
+            <p role="alert" className="form-error">
+              {error}
+            </p>
+          )}
+          {view === 'boards' && (
+            <>
+              <div className="workspace-heading">
+                <div>
+                  <p className="eyebrow">Ваше рабочее пространство</p>
+                  <h1>
+                    Здесь начинаются идеи<span>.</span>
+                  </h1>
+                  <p>Вернитесь к проекту или начните что-то новое.</p>
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="button-primary"
+                    onClick={() => setCreatingBoard(!creatingBoard)}
+                  >
+                    <Plus size={17} />
+                    Новая доска
+                  </button>
+                )}
+              </div>
+              {creatingBoard && canEdit && (
+                <form onSubmit={createBoard} className="create-board-form">
+                  <input
+                    name="title"
+                    placeholder="Как назовём доску?"
+                    aria-label="Название новой доски"
+                    required
+                    maxLength={240}
+                    className="field"
+                    autoFocus
+                  />
+                  <button disabled={busy} className="button-primary">
+                    Создать доску
+                    <ArrowRight size={15} />
+                  </button>
+                </form>
+              )}
+              <div className="boards-toolbar">
+                <h2>
+                  Все доски <span>{boards.length}</span>
+                </h2>
+                {workspace && (
+                  <label className="board-search">
+                    <Search size={15} />
+                    <input
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="Найти доску…"
+                      aria-label="Найти доску"
+                    />
+                  </label>
+                )}
+              </div>
+              {boardsLoading ? (
+                <p role="status" className="workspace-empty">
+                  Загрузка досок…
+                </p>
+              ) : (
+                <div className="boards-grid">
+                  {filteredBoards.map((board, index) => (
                     <a
                       key={board.id}
-                      href={`/?board=${encodeURIComponent(board.id)}`}
-                      className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-blue-400 hover:shadow-md"
+                      href={'/?board=' + encodeURIComponent(board.id)}
+                      className="board-card"
                     >
-                      <div className="mb-4 h-24 rounded-lg bg-slate-50" />
-                      <h2 className="break-words font-medium">{board.title}</h2>
-                      {board.updatedAt && (
-                        <p className="mt-2 text-xs text-gray-500">
-                          {new Date(board.updatedAt).toLocaleDateString('ru-RU')}
-                        </p>
-                      )}
+                      <div
+                        className={'board-thumbnail thumbnail-' + (index % 4)}
+                        aria-hidden="true"
+                      >
+                        <span className="thumbnail-frame">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <span className="thumbnail-line" />
+                      </div>
+                      <div className="board-card-info">
+                        <div>
+                          <h3>{board.title}</h3>
+                          <p>
+                            {board.updatedAt
+                              ? 'Обновлено ' + new Date(board.updatedAt).toLocaleDateString('ru-RU')
+                              : 'Новая доска'}
+                          </p>
+                        </div>
+                        <ArrowUpRight size={17} />
+                      </div>
                     </a>
                   ))}
+                </div>
+              )}
+              {!boardsLoading && filteredBoards.length === 0 && (
+                <div className="workspace-empty">
+                  <Layers3 size={38} />
+                  <h2>
+                    {query
+                      ? 'Такой доски пока нет'
+                      : workspace
+                        ? 'Место для первой идеи'
+                        : 'Создайте своё пространство'}
+                  </h2>
+                  <p>
+                    {query
+                      ? 'Попробуйте другое название.'
+                      : workspace
+                        ? 'Создайте доску и начните с заметки, схемы или готового шаблона.'
+                        : 'Укажите название и адрес в панели слева, затем добавьте первую доску.'}
+                  </p>
+                  {canEdit && !query && (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={() => setCreatingBoard(true)}
+                    >
+                      <Plus size={15} />
+                      Создать первую доску
+                    </button>
+                  )}
+                </div>
+              )}
+              <section className="workspace-tip">
+                <span className="tip-icon">
+                  <Layers3 size={21} />
+                </span>
+                <div>
+                  <h3>Большая идея начинается с малого</h3>
+                  <p>Откройте доску, добавьте стикер и соедините его с другой мыслью.</p>
+                </div>
+              </section>
+            </>
+          )}
+          {view === 'members' && (
+            <>
+              <div className="workspace-heading">
+                <div>
+                  <p className="eyebrow">Вместе проще</p>
+                  <h1>
+                    Ваша команда<span>.</span>
+                  </h1>
+                  <p>Участники и доступ к доскам пространства.</p>
+                </div>
               </div>
-            )}
-            {workspace && !boardsLoading && boards.length === 0 && (
-              <p className="text-sm text-gray-500">В этом пространстве пока нет досок.</p>
-            )}
-            {workspace && (
-              <WorkspaceMembers
-                key={workspaceId}
-                workspaceId={workspaceId}
-                canManage={workspace.role === 'owner'}
-                onRoleChanged={() => {
-                  api<{ workspaces: Workspace[] }>('/api/workspaces')
-                    .then((data) => setWorkspaces(data.workspaces))
-                    .catch((error) => setError(error.message));
-                }}
-              />
-            )}
-          </section>
-        </div>
-      )}
-    </main>
+              {workspace ? (
+                <WorkspaceMembers
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  canManage={workspace.role === 'owner'}
+                  onRoleChanged={() => {
+                    api<{ workspaces: Workspace[] }>('/api/workspaces')
+                      .then((data) => setWorkspaces(data.workspaces))
+                      .catch((error) => setError(error.message));
+                  }}
+                />
+              ) : (
+                <p className="workspace-empty">Сначала создайте пространство.</p>
+              )}
+            </>
+          )}
+          {view === 'appearance' && (
+            <>
+              <div className="workspace-heading">
+                <div>
+                  <p className="eyebrow">В вашем ритме</p>
+                  <h1>
+                    Рабочее настроение<span>.</span>
+                  </h1>
+                  <p>Оформление сайта и редактора. Выбор сохранится в этом браузере.</p>
+                </div>
+              </div>
+              <ThemeGallery />
+            </>
+          )}
+        </main>
+      </div>
+    </div>
   );
 }

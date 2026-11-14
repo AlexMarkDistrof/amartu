@@ -170,7 +170,7 @@ try {
     waitHttp(`http://localhost:${wsPort}/health`),
     waitHttp(`http://localhost:${webPort}/?dashboard=1`),
   ]);
-  const url = `http://localhost:${webPort}/?dashboard=1`;
+  const url = `http://localhost:${webPort}/`;
   console.log(
     `\nAmartu готова: ${url}\nДля остановки нажмите Ctrl+C. PostgreSQL останется запущенной.`,
   );

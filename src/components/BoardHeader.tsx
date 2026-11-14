@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Upload } from 'lucide-react';
+import { Check, Copy, Download, Upload, ArrowLeft, History } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { syncConfig } from '../lib/config';
@@ -7,13 +7,16 @@ import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib
 import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
 import { BoardHistory } from './BoardHistory';
+import { ThemePicker } from './ThemePicker';
 
 export function BoardHeader({
   readOnly = false,
   title = 'Amartu Board',
+  workspaceId,
 }: {
   readOnly?: boolean;
   title?: string;
+  workspaceId?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -87,22 +90,28 @@ export function BoardHeader({
   };
 
   return (
-    <div className="absolute left-4 top-4 z-50 flex items-center gap-2 rounded-xl border border-gray-200 bg-white/80 px-3 py-2 shadow-sm backdrop-blur-sm">
-      <div className="flex h-6 w-6 items-center justify-center rounded bg-blue-600 text-xs font-bold text-white">
-        A
+    <div className="editor-header">
+      <a
+        className="board-back"
+        href={`/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`}
+        aria-label="Выйти из доски к списку досок"
+        title="Вернуться к доскам"
+      >
+        <ArrowLeft size={17} />
+        <span>К доскам</span>
+      </a>
+      <div className="board-name">
+        <strong title={title}>{title}</strong>
+        <small>Amartu</small>
       </div>
-      <div className="min-w-0">
-        <a
-          href="/?dashboard=1"
-          className="text-sm font-semibold leading-4 text-gray-700"
-          title="Все доски"
-        >
-          {title}
-        </a>
-        <div className="max-w-40 truncate text-xs text-gray-500" title={boardId}>
-          #{boardId}
-        </div>
-      </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Импорт файла доски"
+        onChange={(event) => void importBoard(event.target.files?.[0])}
+      />
       <button
         type="button"
         onClick={copyBoardLink}
@@ -110,14 +119,6 @@ export function BoardHeader({
         title="Скопировать ссылку на доску"
         aria-label="Скопировать ссылку на доску"
       >
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".json,application/json"
-          className="hidden"
-          aria-label="Импорт файла доски"
-          onChange={(event) => void importBoard(event.target.files?.[0])}
-        />
         {copied ? <Check size={17} className="text-emerald-600" /> : <Copy size={17} />}
       </button>
       <button
@@ -141,13 +142,17 @@ export function BoardHeader({
         </button>
       )}
       {readOnly && <span className="text-xs text-gray-500">Просмотр</span>}
+      <ThemePicker />
       {syncConfig.managed && (
         <button
           type="button"
           onClick={() => setHistoryOpen(true)}
-          className="rounded-lg px-2 py-1 text-sm text-gray-600 hover:bg-gray-100"
+          className="header-text-button"
+          aria-label="История"
+          title="История снимков доски"
         >
-          История
+          <History size={17} />
+          <span>История</span>
         </button>
       )}
       {historyOpen &&

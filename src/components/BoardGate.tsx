@@ -24,24 +24,36 @@ export default function BoardGate() {
 
   if (error)
     return (
-      <main className="p-10">
-        <p role="alert">{error}</p>
-        <a href="/?dashboard=1" className="text-blue-600">
-          Войти или выбрать доску
-        </a>
+      <main className="app-loading">
+        <section className="auth-form-card">
+          <h1 className="mb-4 text-xl font-semibold">Не удалось открыть доску</h1>
+          <p role="alert" className="mb-6">
+            {error}
+          </p>
+          <a href="/?dashboard=1" className="button-primary">
+            Войти или выбрать доску
+          </a>
+        </section>
       </main>
     );
   if (syncConfig.managed && !board)
     return (
-      <p role="status" className="p-10">
+      <p role="status" className="app-loading">
         Проверка доступа…
       </p>
     );
   return (
-    <Suspense fallback={<p role="status">Загрузка доски…</p>}>
+    <Suspense
+      fallback={
+        <p className="app-loading" role="status">
+          Загрузка доски…
+        </p>
+      }
+    >
       <App
         readOnly={Boolean(board && !['owner', 'editor'].includes(board.role || ''))}
         title={board?.title}
+        workspaceId={board?.workspaceId}
         role={board?.role}
       />
     </Suspense>

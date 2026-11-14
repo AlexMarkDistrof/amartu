@@ -4,7 +4,8 @@ import {
   Type,
   Bold,
   AlignLeft,
-  Link as LinkIcon,
+  AlignCenter,
+  AlignRight,
   Users,
   Tag,
   SmilePlus,
@@ -165,8 +166,11 @@ export function SelectionMenu() {
 
   const menuStyle: React.CSSProperties = {
     position: 'absolute',
-    top: screenY - 65,
-    left: screenX + objWidth / 2,
+    top: Math.max(82, screenY - 65),
+    left:
+      window.innerWidth < 760
+        ? window.innerWidth / 2
+        : Math.max(330, Math.min(window.innerWidth - 330, screenX + objWidth / 2)),
     transform: 'translateX(-50%)',
   };
 
@@ -192,7 +196,7 @@ export function SelectionMenu() {
     <div
       ref={menuRef}
       style={menuStyle}
-      className="z-50 flex items-center bg-white px-1.5 py-1.5 rounded-xl shadow-[0_2px_10px_rgba(0,0,0,0.08)] border border-gray-200"
+      className="selection-menu z-50 flex items-center bg-white px-1.5 py-1.5 rounded-xl shadow-[0_2px_10px_rgba(0,0,0,0.08)] border border-gray-200"
     >
       <div className="flex items-center justify-center w-8 h-8 rounded-md hover:bg-gray-100 cursor-default text-gray-700">
         {hasText ? (
@@ -281,19 +285,25 @@ export function SelectionMenu() {
           >
             <Bold size={18} strokeWidth={obj.isBold ? 3 : 2} />
           </button>
-          <button
-            onClick={() => handleUpdate({ align: obj.align === 'center' ? 'left' : 'center' })}
-            className="w-8 h-8 flex items-center justify-center rounded-md text-gray-700 hover:bg-gray-100 transition-colors"
-            title="Выравнивание"
-          >
-            <AlignLeft size={18} strokeWidth={1.5} />
-          </button>
-          <button
-            className="w-8 h-8 flex items-center justify-center rounded-md text-gray-700 hover:bg-gray-100 transition-colors"
-            title="Ссылка"
-          >
-            <LinkIcon size={18} strokeWidth={1.5} />
-          </button>
+          {(
+            [
+              { value: 'left', label: 'По левому краю', Icon: AlignLeft },
+              { value: 'center', label: 'По центру', Icon: AlignCenter },
+              { value: 'right', label: 'По правому краю', Icon: AlignRight },
+            ] as const
+          ).map(({ value, label, Icon }) => (
+            <button
+              key={value}
+              type="button"
+              title={label}
+              aria-label={label}
+              aria-pressed={(obj.align || (obj.type === 'text' ? 'left' : 'center')) === value}
+              onClick={() => handleUpdate({ align: value })}
+              className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors ${(obj.align || (obj.type === 'text' ? 'left' : 'center')) === value ? 'bg-blue-100 text-blue-600' : 'text-gray-700 hover:bg-gray-100'}`}
+            >
+              <Icon size={17} strokeWidth={1.5} />
+            </button>
+          ))}
         </>
       )}
 
@@ -305,6 +315,7 @@ export function SelectionMenu() {
             onClick={() => setActivePopover(activePopover === 'textColor' ? null : 'textColor')}
             className="flex items-center justify-center w-8 h-8 rounded-md hover:bg-gray-100 text-gray-700 font-serif font-bold text-lg"
             title="Цвет текста"
+            aria-label="Цвет текста"
           >
             M
           </button>

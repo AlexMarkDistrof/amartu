@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import {
   getSyncStatus,
   subscribeToSyncStatus,
@@ -14,7 +14,9 @@ const statusLabel: Record<SyncStatusType, string> = {
 };
 
 export function SyncStatus() {
-  const [status, setStatus] = useState(getSyncStatus);
+  // #ENG Read again after subscribing so a fast connection cannot leave a stale label.
+  // #RU Повторное чтение после подписки исключает устаревший статус при быстром подключении.
+  const status = useSyncExternalStore(subscribeToSyncStatus, getSyncStatus);
   const saved = useSyncExternalStore(subscribeToSaveStatus, getSaveStatus);
   const savedLabel = {
     saving: 'Сохранение…',
@@ -24,11 +26,9 @@ export function SyncStatus() {
     readonly: 'Просмотр',
   }[saved];
 
-  useEffect(() => subscribeToSyncStatus(setStatus), []);
-
   return (
     <div
-      className="absolute right-5 top-5 z-50 flex items-center gap-2 rounded-lg border border-gray-200 bg-white/90 px-3 py-2 text-xs text-gray-600 shadow-sm backdrop-blur-sm"
+      className="save-status absolute right-5 top-5 z-50 flex items-center gap-2 rounded-lg border border-gray-200 bg-white/90 px-3 py-2 text-xs text-gray-600 shadow-sm backdrop-blur-sm"
       title={statusLabel[status]}
       role="status"
     >

@@ -20,12 +20,14 @@ import { objectsMap, undoManager, awareness, ydoc } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import { connectorPoints } from '../lib/connectors.js';
 import { frameContents } from '../lib/frames.js';
+import { useTheme } from './ThemeProvider';
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 5;
 const CURSOR_SYNC_INTERVAL = 50;
 
 const BackgroundGrid = ({ width, height }: { width: number; height: number }) => {
+  const { theme } = useTheme();
   const { scale, stagePos } = useCanvasStore();
   return (
     <Layer listening={false}>
@@ -39,7 +41,7 @@ const BackgroundGrid = ({ width, height }: { width: number; height: number }) =>
           const firstX = Math.floor(startX / step) * step;
           const firstY = Math.floor(startY / step) * step;
           ctx.beginPath();
-          ctx.fillStyle = '#d1d5db';
+          ctx.fillStyle = theme.grid;
           for (let x = firstX; x < endX; x += step) {
             for (let y = firstY; y < endY; y += step) {
               ctx.moveTo(x, y);
@@ -54,6 +56,7 @@ const BackgroundGrid = ({ width, height }: { width: number; height: number }) =>
 };
 
 export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
+  const { theme } = useTheme();
   const objects = useCanvasObjects();
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -541,7 +544,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       onContextMenu={(e) => e.evt.preventDefault()}
-      style={{ background: '#f8fafc', cursor: tool === 'select' ? 'default' : 'crosshair' }}
+      style={{ background: theme.canvas, cursor: tool === 'select' ? 'default' : 'crosshair' }}
     >
       <BackgroundGrid width={viewport.width} height={viewport.height} />
 
@@ -560,8 +563,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                   x={obj.x}
                   y={obj.y}
                   points={connectorPoints(obj, objectsMap)}
-                  stroke={isSelected ? '#3b82f6' : obj.color}
-                  fill={isSelected ? '#3b82f6' : obj.color}
+                  stroke={isSelected ? theme.canvasAccent : obj.color}
+                  fill={isSelected ? theme.canvasAccent : obj.color}
                   strokeWidth={3}
                   pointerLength={10}
                   pointerWidth={10}
@@ -633,7 +636,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                       width={obj.width}
                       height={obj.height}
                       fill={obj.color}
-                      stroke={isSelected ? '#3b82f6' : '#94a3b8'}
+                      stroke={isSelected ? theme.canvasAccent : '#94a3b8'}
                       strokeWidth={1 / scale}
                       cornerRadius={4}
                     />
@@ -655,7 +658,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                     shadowOpacity={0.1}
                     shadowOffsetY={2}
                     cornerRadius={4}
-                    stroke={isSelected ? '#3b82f6' : undefined}
+                    stroke={isSelected ? theme.canvasAccent : undefined}
                     strokeWidth={isSelected ? 2 : 0}
                   />
                 )}
@@ -667,7 +670,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                     cornerRadius={8}
                     stroke={
                       isSelected
-                        ? '#3b82f6'
+                        ? theme.canvasAccent
                         : obj.isTransparent
                           ? obj.strokeColor || '#94a3b8'
                           : 'transparent'
@@ -684,7 +687,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                     fill={obj.isTransparent ? 'transparent' : obj.color}
                     stroke={
                       isSelected
-                        ? '#3b82f6'
+                        ? theme.canvasAccent
                         : obj.isTransparent
                           ? obj.strokeColor || '#94a3b8'
                           : 'transparent'
@@ -699,7 +702,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                     fill={obj.isTransparent ? 'transparent' : obj.color}
                     stroke={
                       isSelected
-                        ? '#3b82f6'
+                        ? theme.canvasAccent
                         : obj.isTransparent
                           ? obj.strokeColor || '#94a3b8'
                           : 'transparent'
@@ -764,7 +767,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             height={Math.abs(drawingShape.h)}
             fill={shapeColor}
             opacity={0.5}
-            stroke="#3b82f6"
+            stroke={theme.canvasAccent}
             strokeWidth={1 / scale}
             cornerRadius={drawingShape.type === 'circle' ? 999 : 8}
           />
@@ -777,7 +780,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             width={selectionRect.w}
             height={selectionRect.h}
             fill="rgba(59, 130, 246, 0.1)"
-            stroke="#3b82f6"
+            stroke={theme.canvasAccent}
             strokeWidth={1 / scale}
             listening={false}
           />
@@ -787,8 +790,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           <Arrow
             listening={false}
             points={drawingArrow}
-            stroke="#3b82f6"
-            fill="#3b82f6"
+            stroke={theme.canvasAccent}
+            fill={theme.canvasAccent}
             strokeWidth={3}
             pointerLength={10}
             pointerWidth={10}
@@ -813,8 +816,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             newBox.width < 20 || newBox.height < 20 ? oldBox : newBox
           }
           rotateEnabled={objectsMap.get(selectedIds[0])?.type !== 'frame'}
-          borderStroke="#3b82f6"
-          anchorStroke="#3b82f6"
+          borderStroke={theme.canvasAccent}
+          anchorStroke={theme.canvasAccent}
           anchorFill="#ffffff"
         />
       </Layer>

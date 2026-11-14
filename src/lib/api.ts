@@ -23,13 +23,36 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     window.__AMARTU_CONFIG__?.apiUrl ||
     __AMARTU_API_URL__ ||
     `${window.location.protocol}//${window.location.hostname}:4000`;
-  const response = await fetch(`${base}${path}`, {
-    ...options,
-    credentials: 'include',
-    headers: { 'content-type': 'application/json', ...options.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      ...options,
+      credentials: 'include',
+      headers: { 'content-type': 'application/json', ...options.headers },
+    });
+  } catch (error) {
+    if (error instanceof TypeError)
+      throw new Error('Нет связи с сервером. Проверьте подключение и повторите попытку.');
+    throw error;
+  }
   if (response.status === 204) return undefined as T;
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Ошибка запроса.');
+  if (!response.ok) {
+    const messages: Record<string, string> = {
+      'Invalid email or password.': 'Проверьте email и пароль.',
+      'This email is already registered.': 'Этот email уже зарегистрирован. Попробуйте войти.',
+      'Authentication required.': 'Войдите, чтобы открыть пространство.',
+      'Board not found.': 'Доска не найдена или у вас нет доступа.',
+      'This workspace slug is already in use.': 'Этот адрес пространства занят. Выберите другой.',
+      'The user must register before joining a workspace.':
+        'Сначала коллеге нужно создать аккаунт в Amartu.',
+      'A workspace must retain at least one owner.':
+        'В пространстве должен остаться хотя бы один владелец.',
+      'Too many authentication attempts. Try again in a minute.':
+        'Слишком много попыток. Подождите минуту и попробуйте снова.',
+      'Internal server error.': 'Сервер не смог выполнить действие. Попробуйте ещё раз.',
+    };
+    throw new Error(messages[data.error] || data.error || 'Не удалось выполнить запрос.');
+  }
   return data as T;
 }

@@ -18,6 +18,7 @@ import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
 import { objectsMap, undoManager, awareness } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import { connectorPoints } from '../lib/connectors.js';
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 5;
@@ -75,6 +76,14 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
   const stageRef = useRef<any>(null);
   const transformerRef = useRef<any>(null);
+  const arrowStartId = useRef<string | undefined>();
+
+  function targetObjectId(target: any): string | undefined {
+    for (let node = target; node && node !== stageRef.current; node = node.getParent()) {
+      const object = objectsMap.get(node.id());
+      if (object && object.type !== 'arrow' && object.type !== 'pen') return object.id;
+    }
+  }
 
   const isPanning = useRef(false);
   const isSelecting = useRef(false);
@@ -272,6 +281,12 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         return;
       }
 
+      if (tool === 'arrow') {
+        arrowStartId.current = targetObjectId(e.target);
+        setDrawingArrow([x, y, x, y]);
+        return;
+      }
+
       if (e.target === e.target.getStage()) {
         if (['rect', 'circle', 'triangle'].includes(tool)) {
           setDrawingShape({ x, y, w: 0, h: 0, type: tool });
@@ -288,8 +303,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
           };
           objectsMap.set(newObj.id, newObj);
-        } else if (tool === 'arrow') {
-          setDrawingArrow([x, y, x, y]);
         }
       }
     }
@@ -388,6 +401,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         Math.abs(drawingArrow[2] - drawingArrow[0]) > 10 ||
         Math.abs(drawingArrow[3] - drawingArrow[1]) > 10
       ) {
+        const endObjectId = targetObjectId(e.target);
         const newObj: CanvasObject = {
           id: generateUUID(),
           type: 'arrow',
@@ -398,6 +412,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           color: '#3b82f6',
           zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
           points: [0, 0, drawingArrow[2] - drawingArrow[0], drawingArrow[3] - drawingArrow[1]],
+          ...(arrowStartId.current && { startObjectId: arrowStartId.current }),
+          ...(endObjectId && endObjectId !== arrowStartId.current && { endObjectId }),
         };
         objectsMap.set(newObj.id, newObj);
       }
@@ -430,7 +446,17 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   const handleDragEnd = (id: string, e: any) => {
     const obj = objectsMap.get(id);
     if (!obj || obj.isLocked) return;
-    objectsMap.set(id, { ...obj, x: e.target.x(), y: e.target.y() });
+    if (obj.type === 'arrow') {
+      const { startObjectId, endObjectId, ...detached } = obj;
+      objectsMap.set(id, {
+        ...detached,
+        x: e.target.x(),
+        y: e.target.y(),
+        points: e.target.points(),
+      });
+    } else {
+      objectsMap.set(id, { ...obj, x: e.target.x(), y: e.target.y() });
+    }
   };
 
   const handleTransformEnd = (id: string, e: any) => {
@@ -507,7 +533,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                 id={obj.id}
                 x={obj.x}
                 y={obj.y}
-                points={obj.points || []}
+                points={connectorPoints(obj, objectsMap)}
                 stroke={isSelected ? '#3b82f6' : obj.color}
                 fill={isSelected ? '#3b82f6' : obj.color}
                 strokeWidth={3}
@@ -691,6 +717,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
         {drawingArrow && (
           <Arrow
+            listening={false}
             points={drawingArrow}
             stroke="#3b82f6"
             fill="#3b82f6"

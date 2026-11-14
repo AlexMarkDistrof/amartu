@@ -4,7 +4,10 @@ declare const __AMARTU_MANAGED__: boolean;
 
 declare global {
   interface Window {
-    /** Optional runtime override, useful when the same bundle is deployed to several environments. */
+    /**
+     * #ENG Runtime settings let the same bundle run in different deployments.
+     * #RU Runtime-настройки позволяют использовать одну сборку в разных окружениях.
+     */
     __AMARTU_CONFIG__?: {
       websocketUrl?: string;
       roomName?: string;

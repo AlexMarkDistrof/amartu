@@ -9,6 +9,8 @@ export interface CanvasObject {
   color: string;
   zIndex: number;
   points?: number[];
+  startObjectId?: string;
+  endObjectId?: string;
   rotation?: number;
   isBold?: boolean;
   align?: 'left' | 'center' | 'right';

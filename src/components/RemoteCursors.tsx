@@ -20,7 +20,8 @@ export function RemoteCursors() {
       const newCursors: CursorState[] = [];
 
       states.forEach((state, clientId) => {
-        // Не рисуем свой собственный курсор
+        // #ENG Render remote cursors only.
+        // #RU Отображаем курсоры только других участников.
         if (clientId !== localClientId && state.user && state.cursor) {
           newCursors.push({
             clientId,
@@ -40,7 +41,8 @@ export function RemoteCursors() {
   return (
     <>
       {cursors.map((c) => {
-        // Переводим мировые координаты в экранные
+        // #ENG Convert board coordinates to screen coordinates using the local camera.
+        // #RU Переводим координаты доски в экранные с учётом локальной камеры.
         const screenX = stagePos.x + c.cursor.x * scale;
         const screenY = stagePos.y + c.cursor.y * scale;
 

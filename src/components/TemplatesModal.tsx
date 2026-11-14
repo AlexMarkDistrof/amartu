@@ -10,13 +10,15 @@ export function TemplatesModal({ onClose }: { onClose: () => void }) {
     const template = TEMPLATES.find((t) => t.id === templateId);
     if (!template) return;
 
-    // Вставляем шаблон в центр экрана
+    // #ENG Insert the template into the current viewport.
+    // #RU Вставляем шаблон в текущую видимую область.
     const centerX = (window.innerWidth / 2 - stagePos.x) / scale - 100;
     const centerY = (window.innerHeight / 2 - stagePos.y) / scale - 100;
 
     const newObjects = template.create(centerX, centerY);
 
-    // Сдвигаем zIndex, чтобы объекты были поверх
+    // #ENG Place imported objects above existing content.
+    // #RU Размещаем новые объекты поверх существующего содержимого.
     const maxZ =
       objectsMap.size > 0 ? Math.max(...Array.from(objectsMap.values()).map((o) => o.zIndex)) : 0;
 

@@ -10,7 +10,8 @@ export const provider = new WebsocketProvider(syncConfig.websocketUrl, syncConfi
 export const objectsMap = ydoc.getMap<CanvasObject>('objects');
 export const undoManager = new Y.UndoManager(objectsMap);
 
-// Добавляем awareness для курсоров
+// #ENG Presence is ephemeral and is kept outside the persisted board document.
+// #RU Присутствие участников временное и хранится отдельно от сохраняемого документа доски.
 export const awareness = provider.awareness;
 
 export type SyncStatus = 'connecting' | 'connected' | 'disconnected';

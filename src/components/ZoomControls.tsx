@@ -3,8 +3,8 @@ import { useCanvasStore } from '../stores/canvasStore';
 export function ZoomControls() {
   const { scale, setScale, setStagePos } = useCanvasStore();
 
-  const zoomIn = () => setScale(Math.min(scale * 1.2, 5)); // Ограничим макс. зум
-  const zoomOut = () => setScale(Math.max(scale / 1.2, 0.1)); // Ограничим мин. зум
+  const zoomIn = () => setScale(Math.min(scale * 1.2, 5));
+  const zoomOut = () => setScale(Math.max(scale / 1.2, 0.1));
 
   const resetZoom = () => {
     setScale(1);

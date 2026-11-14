@@ -42,9 +42,21 @@ export function BoardHeader({
       if (file.size > MAX_BOARD_FILE_BYTES) throw new Error('Максимальный размер файла — 10 МБ.');
       const objects = parseBoardFile(await file.text());
       let nextZ = Math.max(0, ...Array.from(objectsMap.values(), (object) => object.zIndex)) + 1;
+      const importedIds = new Map(objects.map((object) => [object.id, generateUUID()]));
       const imported = objects
         .sort((a, b) => a.zIndex - b.zIndex)
-        .map((object) => ({ ...object, id: generateUUID(), zIndex: nextZ++ }));
+        .map((object) => {
+          const { startObjectId, endObjectId, ...value } = object;
+          return {
+            ...value,
+            id: importedIds.get(object.id)!,
+            zIndex: nextZ++,
+            ...(startObjectId &&
+              importedIds.has(startObjectId) && { startObjectId: importedIds.get(startObjectId) }),
+            ...(endObjectId &&
+              importedIds.has(endObjectId) && { endObjectId: importedIds.get(endObjectId) }),
+          };
+        });
       undoManager.stopCapturing();
       ydoc.transact(() => imported.forEach((object) => objectsMap.set(object.id, object)));
       undoManager.stopCapturing();

@@ -53,9 +53,9 @@ export const TEMPLATES: Template[] = [
     icon: '🧠',
     create: (sx, sy) => {
       const objs: CanvasObject[] = [];
-      // Центральный стикер
+      // #ENG Seed the central node and its branches.
+      // #RU Создаём центральный узел и его ветви.
       objs.push(sticky(sx, sy, 'Центральная идея', '#bfdbfe'));
-      // Ветви
       objs.push(sticky(sx - 250, sy - 100, 'Ветвь 1', '#fef08a'));
       objs.push(arrow(sx, sy + 75, sx - 100, sy - 25));
 
@@ -91,7 +91,6 @@ export const TEMPLATES: Template[] = [
           color: '#f8fafc',
           zIndex: 0,
         });
-        // Пример карточки
         if (i === 0) objs.push(sticky(colX + 25, sy + 100, 'Задача 1', colors[i]));
       });
       return objs;

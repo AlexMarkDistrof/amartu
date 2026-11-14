@@ -14,6 +14,8 @@ const numberFields = [
   'fontSize',
 ];
 const stringFields = [
+  'startObjectId',
+  'endObjectId',
   'id',
   'type',
   'color',

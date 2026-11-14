@@ -169,7 +169,8 @@ export function SelectionMenu() {
     transform: 'translateX(-50%)',
   };
 
-  // Проверяем, какие типы объектов могут содержать текст
+  // #ENG Shapes and sticky notes share the text-formatting controls.
+  // #RU Фигуры и стикеры используют общие настройки форматирования текста.
   const isShape = ['rect', 'circle', 'triangle', 'shape'].includes(obj.type);
   const hasText = obj.type === 'text' || obj.type === 'sticky' || isShape;
 

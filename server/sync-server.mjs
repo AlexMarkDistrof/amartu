@@ -1,0 +1,114 @@
+import http from 'node:http';
+import './env.mjs';
+import { createRequire } from 'node:module';
+import { getBoardRole } from './session-user.mjs';
+import { isBoardId } from '../src/lib/board-id.js';
+import { isReadOnlyMessage } from './readonly-protocol.mjs';
+import { createBoardPersistence } from './board-persistence.mjs';
+import { getPool, closePool } from './db.mjs';
+
+const require = createRequire(import.meta.url);
+const WebSocket = require('ws');
+const { setupWSConnection, getYDoc, docs, setPersistence } = require('y-websocket/bin/utils');
+
+const host = process.env.AMARTU_WS_HOST || 'localhost';
+const port = Number(process.env.AMARTU_WS_PORT || process.env.PORT || 1234);
+const requireAuth = Boolean(process.env.DATABASE_URL);
+const allowedOrigin = process.env.AMARTU_WEB_ORIGIN || 'http://localhost:3000';
+if (requireAuth) setPersistence(null);
+const persistence = requireAuth
+  ? createBoardPersistence(getPool(), getYDoc, (boardId, error) => {
+      console.error(`Board persistence failed for ${boardId}`, error.message);
+      docs.get(boardId)?.conns.forEach((_, socket) => socket.close(1011, 'Storage unavailable'));
+    })
+  : null;
+
+const server = http.createServer((request, response) => {
+  if (request.url === '/health') {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ status: 'ok' }));
+    return;
+  }
+
+  response.writeHead(404, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ error: 'Not found' }));
+});
+
+const wss = new WebSocket.Server({ noServer: true, maxPayload: 10 * 1024 * 1024 });
+wss.on('connection', (socket, request, boardId, initialRole) => {
+  let role = initialRole;
+  setupWSConnection(socket, request, { docName: boardId });
+  if (!requireAuth) return;
+  const handlers = socket.listeners('message');
+  socket.removeAllListeners('message');
+  socket.on('message', (data) => {
+    if (!['owner', 'editor'].includes(role) && !isReadOnlyMessage(data)) return;
+    handlers.forEach((handler) => handler.call(socket, data));
+  });
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      role = await getBoardRole(request, boardId);
+      if (!role) socket.close(1008, 'Session expired or board access revoked');
+    } catch {
+      socket.close(1011, 'Authorization unavailable');
+    } finally {
+      checking = false;
+    }
+  }, 30_000);
+  socket.once('close', () => clearInterval(timer));
+});
+
+server.on('upgrade', async (request, socket, head) => {
+  socket.on('error', () => socket.destroy());
+  try {
+    const boardId = new URL(request.url, 'http://localhost').pathname.slice(1);
+    if (!isBoardId(boardId)) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (requireAuth && request.headers.origin !== allowedOrigin) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const role = requireAuth ? await getBoardRole(request, boardId) : 'editor';
+    if (!role) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (persistence) await persistence.load(boardId);
+    if (socket.destroyed) return;
+    wss.handleUpgrade(request, socket, head, (websocket) => {
+      wss.emit('connection', websocket, request, boardId, role);
+    });
+  } catch (error) {
+    console.error('WebSocket authorization failed', error.message);
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+  }
+});
+
+server.listen(port, host, () => {
+  console.log(`Amartu sync server: ws://${host}:${server.address().port}`);
+  console.log(`Health check: http://${host}:${server.address().port}/health`);
+});
+
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.close();
+  wss.clients.forEach((socket) => socket.terminate());
+  try {
+    await persistence?.flush();
+  } catch (error) {
+    console.error('Failed to flush board changes', error.message);
+    process.exitCode = 1;
+  } finally {
+    docs.forEach((document) => document.destroy());
+    await closePool();
+  }
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

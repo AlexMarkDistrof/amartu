@@ -1,0 +1,48 @@
+{
+  "name": "amartu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently \"npm:dev:css\" \"npm:dev:js\"",
+    "dev:css": "tailwindcss -i ./src/index.css -o ./public/bundle.css --watch",
+    "dev:js": "node dev.mjs",
+    "sync-server": "node server/sync-server.mjs",
+    "api-server": "node server/api-server.mjs",
+    "migrate": "node server/migrate.mjs",
+    "build": "tailwindcss -i ./src/index.css -o ./public/bundle.css --minify && node dev.mjs --build",
+    "test": "node --test test/*.test.mjs",
+    "test:database": "node test/database.integration.mjs",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write src server test dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs",
+    "format:check": "prettier --check src server test dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs"
+  },
+  "dependencies": {
+    "konva": "^9.2.0",
+    "lib0": "^0.2.119",
+    "lucide-react": "^1.62.0",
+    "pg": "^8.13.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-konva": "^18.2.10",
+    "ws": "^6.2.6",
+    "y-websocket": "^1.5.0",
+    "yjs": "^13.6.8",
+    "zustand": "^4.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.5",
+    "@types/react": "^18.2.43",
+    "@types/react-dom": "^18.2.17",
+    "autoprefixer": "^10.4.16",
+    "concurrently": "^8.2.2",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.4.32",
+    "prettier": "^3.10.1",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.3.3"
+  }
+}

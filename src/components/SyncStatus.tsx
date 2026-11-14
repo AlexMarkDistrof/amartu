@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react';
+import {
+  getSyncStatus,
+  subscribeToSyncStatus,
+  type SyncStatus as SyncStatusType,
+} from '../lib/yjs';
+
+const statusLabel: Record<SyncStatusType, string> = {
+  connecting: 'Подключение к доске…',
+  connected: 'Синхронизация включена',
+  disconnected: 'Нет подключения — изменения остаются локально',
+};
+
+export function SyncStatus() {
+  const [status, setStatus] = useState(getSyncStatus);
+
+  useEffect(() => subscribeToSyncStatus(setStatus), []);
+
+  return (
+    <div
+      className="absolute right-5 top-5 z-50 flex items-center gap-2 rounded-lg border border-gray-200 bg-white/90 px-3 py-2 text-xs text-gray-600 shadow-sm backdrop-blur-sm"
+      title={statusLabel[status]}
+      role="status"
+    >
+      <span
+        className={`h-2 w-2 rounded-full ${
+          status === 'connected'
+            ? 'bg-emerald-500'
+            : status === 'connecting'
+              ? 'bg-amber-400 animate-pulse'
+              : 'bg-red-500'
+        }`}
+      />
+      {statusLabel[status]}
+    </div>
+  );
+}

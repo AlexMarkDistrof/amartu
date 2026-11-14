@@ -1,0 +1,429 @@
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { getPool, closePool } from './db.mjs';
+import {
+  SESSION_COOKIE,
+  clearSessionCookie,
+  createSessionToken,
+  hashPassword,
+  hashSessionToken,
+  isValidEmail,
+  isValidPassword,
+  normalizeEmail,
+  parseCookies,
+  sessionCookie,
+  verifyPassword,
+} from './auth.mjs';
+import { isBoardId } from '../src/lib/board-id.js';
+import { createRateLimiter } from './rate-limit.mjs';
+import { getCurrentUser } from './session-user.mjs';
+
+const host = process.env.AMARTU_API_HOST || '127.0.0.1';
+const port = Number(process.env.AMARTU_API_PORT || 4000);
+const allowedOrigin = process.env.AMARTU_WEB_ORIGIN || 'http://localhost:3000';
+const sessionTtlSeconds = Number(process.env.SESSION_TTL_DAYS || 14) * 24 * 60 * 60;
+const workspaceSlugPattern = /^[a-z0-9][a-z0-9-]{2,63}$/;
+const allowAuthRequest = createRateLimiter();
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const send = (response, status, body, headers = {}) => {
+  if (response.destroyed || response.writableEnded) return;
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...headers });
+  response.end(JSON.stringify(body));
+};
+
+const readJson = async (request) =>
+  new Promise((resolve, reject) => {
+    let body = '';
+    let size = 0;
+    let tooLarge = false;
+    request.setEncoding('utf8');
+    request.on('data', (chunk) => {
+      if (tooLarge) return;
+      size += Buffer.byteLength(chunk);
+      if (size > 100_000) {
+        tooLarge = true;
+        body = '';
+        reject(new HttpError(413, 'Request body is too large.'));
+        return;
+      }
+      body += chunk;
+    });
+    request.on('end', () => {
+      if (tooLarge) return;
+      if (!body) return resolve({});
+      try {
+        const value = JSON.parse(body);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          reject(new HttpError(400, 'JSON body must be an object.'));
+          return;
+        }
+        resolve(value);
+      } catch {
+        reject(new HttpError(400, 'Invalid JSON.'));
+      }
+    });
+    request.on('error', reject);
+  });
+
+const applyCors = (request, response) => {
+  const origin = request.headers.origin;
+  if (origin === allowedOrigin) {
+    response.setHeader('access-control-allow-origin', origin);
+    response.setHeader('access-control-allow-credentials', 'true');
+    response.setHeader('vary', 'Origin');
+  }
+};
+
+const assertTrustedOrigin = (request) => {
+  const origin = request.headers.origin;
+  if (origin && origin !== allowedOrigin) throw new HttpError(403, 'Untrusted request origin.');
+};
+
+const toUser = (row) => ({ id: row.id, email: row.email, displayName: row.display_name });
+const toWorkspace = (row) => ({ id: row.id, slug: row.slug, name: row.name, role: row.role });
+const toBoard = (row) => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  title: row.title,
+  updatedAt: row.updated_at,
+  role: row.role,
+});
+
+async function requireUser(request) {
+  const user = await getCurrentUser(request);
+  if (!user) throw new HttpError(401, 'Authentication required.');
+  return user;
+}
+
+async function requireWorkspaceRole(userId, workspaceId, allowedRoles) {
+  if (
+    typeof workspaceId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId)
+  ) {
+    throw new HttpError(400, 'Invalid workspace ID.');
+  }
+  const { rows } = await getPool().query(
+    'SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+    [workspaceId, userId],
+  );
+  if (!rows[0] || !allowedRoles.includes(rows[0].role))
+    throw new HttpError(403, 'Insufficient workspace permission.');
+  return rows[0].role;
+}
+
+async function createSession(userId, queryable = getPool()) {
+  const token = createSessionToken();
+  const expiresAt = new Date(Date.now() + sessionTtlSeconds * 1000);
+  await queryable.query(
+    'INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)',
+    [randomUUID(), userId, hashSessionToken(token), expiresAt],
+  );
+  return sessionCookie(token, sessionTtlSeconds);
+}
+
+async function route(request, response) {
+  response.setHeader('cache-control', 'no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  applyCors(request, response);
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, {
+      'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+      'access-control-allow-headers': 'content-type',
+    });
+    return response.end();
+  }
+
+  const url = new URL(request.url, `http://${request.headers.host}`);
+  const path = url.pathname;
+  if (request.method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
+    if (!allowAuthRequest(request.socket.remoteAddress)) {
+      response.setHeader('retry-after', '60');
+      throw new HttpError(429, 'Too many authentication attempts. Try again in a minute.');
+    }
+  }
+
+  if (request.method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
+  if (request.method === 'GET' && path === '/ready') {
+    await getPool().query('SELECT 1');
+    return send(response, 200, { status: 'ready' });
+  }
+
+  if (request.method === 'POST' && path === '/api/auth/register') {
+    assertTrustedOrigin(request);
+    const { email: rawEmail, password, displayName } = await readJson(request);
+    const email = normalizeEmail(rawEmail);
+    const name = typeof displayName === 'string' ? displayName.trim() : '';
+    if (!isValidEmail(email)) throw new HttpError(400, 'A valid email is required.');
+    if (!isValidPassword(password))
+      throw new HttpError(400, 'Password must contain 10–256 characters.');
+    if (!name || name.length > 120)
+      throw new HttpError(400, 'Display name must contain 1–120 characters.');
+    const { salt, hash } = await hashPassword(password);
+    const user = { id: randomUUID(), email, displayName: name };
+    const client = await getPool().connect();
+    let cookie;
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'INSERT INTO users (id, email, display_name, password_hash, password_salt) VALUES ($1, $2, $3, $4, $5)',
+        [user.id, user.email, user.displayName, hash, salt],
+      );
+      cookie = await createSession(user.id, client);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (error.code === '23505') throw new HttpError(409, 'This email is already registered.');
+      throw error;
+    } finally {
+      client.release();
+    }
+    response.setHeader('set-cookie', cookie);
+    return send(response, 201, { user });
+  }
+
+  if (request.method === 'POST' && path === '/api/auth/login') {
+    assertTrustedOrigin(request);
+    const { email: rawEmail, password } = await readJson(request);
+    const email = normalizeEmail(rawEmail);
+    if (!isValidEmail(email) || !isValidPassword(password)) {
+      throw new HttpError(400, 'A valid email and a password of 10–256 characters are required.');
+    }
+    const { rows } = await getPool().query('SELECT * FROM users WHERE email = $1', [email]);
+    const user = rows[0];
+    if (!user || !(await verifyPassword(password || '', user.password_salt, user.password_hash))) {
+      throw new HttpError(401, 'Invalid email or password.');
+    }
+    response.setHeader('set-cookie', await createSession(user.id));
+    return send(response, 200, { user: toUser(user) });
+  }
+
+  if (request.method === 'POST' && path === '/api/auth/logout') {
+    assertTrustedOrigin(request);
+    const token = parseCookies(request.headers.cookie)[SESSION_COOKIE];
+    if (token)
+      await getPool().query('DELETE FROM sessions WHERE token_hash = $1', [
+        hashSessionToken(token),
+      ]);
+    response.setHeader('set-cookie', clearSessionCookie());
+    return send(response, 204, {});
+  }
+
+  if (request.method === 'GET' && path === '/api/me')
+    return send(response, 200, { user: await getCurrentUser(request) });
+
+  if (request.method === 'GET' && path === '/api/workspaces') {
+    const user = await requireUser(request);
+    const { rows } = await getPool().query(
+      `SELECT workspaces.id, workspaces.slug, workspaces.name, workspace_members.role
+         FROM workspaces JOIN workspace_members ON workspace_members.workspace_id = workspaces.id
+        WHERE workspace_members.user_id = $1 ORDER BY workspaces.created_at`,
+      [user.id],
+    );
+    return send(response, 200, { workspaces: rows.map(toWorkspace) });
+  }
+
+  if (request.method === 'POST' && path === '/api/workspaces') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const { name: rawName, slug: rawSlug } = await readJson(request);
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    const slug = typeof rawSlug === 'string' ? rawSlug.trim().toLowerCase() : '';
+    if (!name || name.length > 120 || !workspaceSlugPattern.test(slug))
+      throw new HttpError(400, 'Workspace name or slug is invalid.');
+    const workspace = { id: randomUUID(), name, slug };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('INSERT INTO workspaces (id, name, slug) VALUES ($1, $2, $3)', [
+        workspace.id,
+        workspace.name,
+        workspace.slug,
+      ]);
+      await client.query(
+        'INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)',
+        [workspace.id, user.id, 'owner'],
+      );
+      await client.query(
+        'INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id) VALUES ($1, $2, $3, $4, $5, $6)',
+        [randomUUID(), workspace.id, user.id, 'workspace.created', 'workspace', workspace.id],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (error.code === '23505')
+        throw new HttpError(409, 'This workspace slug is already in use.');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return send(response, 201, { workspace: { ...workspace, role: 'owner' } });
+  }
+
+  if (request.method === 'GET' && path === '/api/boards') {
+    const user = await requireUser(request);
+    const workspaceId = url.searchParams.get('workspaceId');
+    if (!workspaceId) throw new HttpError(400, 'workspaceId is required.');
+    await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor', 'commenter', 'viewer']);
+    const { rows } = await getPool().query(
+      'SELECT id, workspace_id, title, updated_at FROM boards WHERE workspace_id = $1 AND archived_at IS NULL ORDER BY updated_at DESC',
+      [workspaceId],
+    );
+    return send(response, 200, { boards: rows.map(toBoard) });
+  }
+
+  if (request.method === 'POST' && path === '/api/boards') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const { workspaceId, id: requestedId, title: rawTitle } = await readJson(request);
+    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    const boardId = typeof requestedId === 'string' ? requestedId : `board-${randomUUID()}`;
+    if (!workspaceId || !isBoardId(boardId) || !title || title.length > 240)
+      throw new HttpError(400, 'Board data is invalid.');
+    await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor']);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'INSERT INTO boards (id, workspace_id, title, created_by) VALUES ($1, $2, $3, $4)',
+        [boardId, workspaceId, title, user.id],
+      );
+      await client.query(
+        'INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id) VALUES ($1, $2, $3, $4, $5, $6)',
+        [randomUUID(), workspaceId, user.id, 'board.created', 'board', boardId],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (error.code === '23505') throw new HttpError(409, 'This board ID is already in use.');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return send(response, 201, { board: { id: boardId, workspaceId, title } });
+  }
+
+  const membersMatch = path.match(/^\/api\/workspaces\/([0-9a-f-]+)\/members$/i);
+  if (membersMatch && request.method === 'GET') {
+    const user = await requireUser(request);
+    const workspaceId = membersMatch[1];
+    await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor', 'commenter', 'viewer']);
+    const { rows } = await getPool().query(
+      `SELECT users.id, users.email, users.display_name, workspace_members.role
+       FROM workspace_members JOIN users ON users.id = workspace_members.user_id
+       WHERE workspace_id = $1 ORDER BY users.display_name`,
+      [workspaceId],
+    );
+    return send(response, 200, {
+      members: rows.map((row) => ({ ...toUser(row), role: row.role })),
+    });
+  }
+
+  if (membersMatch && request.method === 'POST') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const workspaceId = membersMatch[1];
+    const { email: rawEmail, role } = await readJson(request);
+    const email = normalizeEmail(rawEmail);
+    if (!isValidEmail(email) || !['owner', 'editor', 'commenter', 'viewer'].includes(role)) {
+      throw new HttpError(400, 'A valid email and workspace role are required.');
+    }
+    await requireWorkspaceRole(user.id, workspaceId, ['owner']);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      // #ENG Serialize role changes so concurrent requests cannot remove the last owner.
+      // #RU Последовательное изменение ролей защищает последнего владельца от одновременного понижения.
+      await client.query('SELECT id FROM workspaces WHERE id = $1 FOR UPDATE', [workspaceId]);
+      const actor = await client.query(
+        'SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, user.id],
+      );
+      if (actor.rows[0]?.role !== 'owner') throw new HttpError(403, 'Owner permission required.');
+      const target = await client.query(
+        'SELECT id, email, display_name FROM users WHERE email = $1',
+        [email],
+      );
+      if (!target.rows[0])
+        throw new HttpError(404, 'The user must register before joining a workspace.');
+      const member = target.rows[0];
+      const current = await client.query(
+        'SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, member.id],
+      );
+      if (current.rows[0]?.role === 'owner' && role !== 'owner') {
+        const owners = await client.query(
+          "SELECT COUNT(*)::int AS count FROM workspace_members WHERE workspace_id = $1 AND role = 'owner'",
+          [workspaceId],
+        );
+        if (owners.rows[0].count <= 1)
+          throw new HttpError(409, 'A workspace must retain at least one owner.');
+      }
+      await client.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
+         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+        [workspaceId, member.id, role],
+      );
+      await client.query(
+        'INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [
+          randomUUID(),
+          workspaceId,
+          user.id,
+          'membership.updated',
+          'user',
+          member.id,
+          JSON.stringify({ role }),
+        ],
+      );
+      await client.query('COMMIT');
+      return send(response, 200, { member: { ...toUser(member), role } });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  const boardMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})$/);
+  if (boardMatch && request.method === 'GET') {
+    const user = await requireUser(request);
+    const { rows } = await getPool().query(
+      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, workspace_members.role
+         FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+        WHERE boards.id = $1 AND workspace_members.user_id = $2 AND boards.archived_at IS NULL`,
+      [boardMatch[1], user.id],
+    );
+    if (!rows[0]) throw new HttpError(404, 'Board not found.');
+    return send(response, 200, { board: toBoard(rows[0]) });
+  }
+
+  throw new HttpError(404, 'Route not found.');
+}
+
+const server = http.createServer(async (request, response) => {
+  try {
+    await route(request, response);
+  } catch (error) {
+    if (!(error instanceof HttpError)) console.error(error);
+    send(response, error instanceof HttpError ? error.status : 500, {
+      error: error instanceof HttpError ? error.message : 'Internal server error.',
+    });
+  }
+});
+
+server.listen(port, host, () => console.log(`Amartu API: http://${host}:${server.address().port}`));
+
+const shutdown = async () => {
+  server.close();
+  await closePool();
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

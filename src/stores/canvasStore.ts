@@ -1,0 +1,66 @@
+import { create } from 'zustand';
+import type { CanvasObject } from '../types';
+
+export type ToolType =
+  'select' | 'sticky' | 'shape' | 'text' | 'arrow' | 'pen' | 'rect' | 'circle' | 'triangle';
+
+interface CanvasState {
+  scale: number;
+  stagePos: { x: number; y: number };
+  tool: ToolType;
+  selectedIds: string[];
+  editingId: string | null;
+  clipboard: CanvasObject | null;
+  contextMenu: { x: number; y: number } | null;
+  isTemplatesOpen: boolean;
+
+  stickyColor: string;
+  shapeColor: string;
+  penColor: string;
+  penWidth: number;
+  penOpacity: number;
+
+  setScale: (scale: number) => void;
+  setStagePos: (pos: { x: number; y: number }) => void;
+  setTool: (tool: ToolType) => void;
+  select: (ids: string[]) => void;
+  setEditingId: (id: string | null) => void;
+  setClipboard: (obj: CanvasObject | null) => void;
+  setContextMenu: (pos: { x: number; y: number } | null) => void;
+  setTemplatesOpen: (open: boolean) => void;
+  setStickyColor: (color: string) => void;
+  setShapeColor: (color: string) => void;
+  setPenColor: (color: string) => void;
+  setPenWidth: (width: number) => void;
+  setPenOpacity: (opacity: number) => void;
+}
+
+export const useCanvasStore = create<CanvasState>((set) => ({
+  scale: 1,
+  stagePos: { x: 0, y: 0 },
+  tool: 'select',
+  selectedIds: [],
+  editingId: null,
+  clipboard: null,
+  contextMenu: null,
+  isTemplatesOpen: false,
+  stickyColor: '#fef08a',
+  shapeColor: '#bfdbfe',
+  penColor: '#1f2937',
+  penWidth: 3,
+  penOpacity: 1,
+
+  setScale: (scale) => set({ scale }),
+  setStagePos: (stagePos) => set({ stagePos }),
+  setTool: (tool) => set({ tool, selectedIds: [], editingId: null, contextMenu: null }),
+  select: (selectedIds) => set({ selectedIds }),
+  setEditingId: (editingId) => set({ editingId }),
+  setClipboard: (clipboard) => set({ clipboard }),
+  setContextMenu: (contextMenu) => set({ contextMenu }),
+  setTemplatesOpen: (isTemplatesOpen) => set({ isTemplatesOpen }),
+  setStickyColor: (stickyColor) => set({ stickyColor }),
+  setShapeColor: (shapeColor) => set({ shapeColor }),
+  setPenColor: (penColor) => set({ penColor }),
+  setPenWidth: (penWidth) => set({ penWidth }),
+  setPenOpacity: (penOpacity) => set({ penOpacity }),
+}));

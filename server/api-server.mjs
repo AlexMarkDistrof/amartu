@@ -17,6 +17,8 @@ import {
 import { isBoardId } from '../src/lib/board-id.js';
 import { createRateLimiter } from './rate-limit.mjs';
 import { getCurrentUser } from './session-user.mjs';
+import { HttpError } from './http-error.mjs';
+import { handleBoardFeatures } from './board-features.mjs';
 
 const host = process.env.AMARTU_API_HOST || '127.0.0.1';
 const port = Number(process.env.AMARTU_API_PORT || 4000);
@@ -24,13 +26,6 @@ const allowedOrigin = process.env.AMARTU_WEB_ORIGIN || 'http://localhost:3000';
 const sessionTtlSeconds = Number(process.env.SESSION_TTL_DAYS || 14) * 24 * 60 * 60;
 const workspaceSlugPattern = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const allowAuthRequest = createRateLimiter();
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 const send = (response, status, body, headers = {}) => {
   if (response.destroyed || response.writableEnded) return;
@@ -142,6 +137,8 @@ async function route(request, response) {
 
   const url = new URL(request.url, `http://${request.headers.host}`);
   const path = url.pathname;
+  if (await handleBoardFeatures(request, response, url, { readJson, send, assertTrustedOrigin }))
+    return;
   if (request.method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
     if (!allowAuthRequest(request.socket.remoteAddress)) {
       response.setHeader('retry-after', '60');

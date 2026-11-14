@@ -3,8 +3,16 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import * as Y from 'yjs';
+import { Y } from '../server/yjs.mjs';
+import { createRequire } from 'node:module';
 import { createBoardPersistence } from '../server/board-persistence.mjs';
+import WebSocket from 'ws';
+const { WebsocketProvider } = createRequire(import.meta.url)('y-websocket');
+import {
+  STORAGE_MESSAGE,
+  encodeStorageMessage,
+  readStoragePayload,
+} from '../src/lib/storage-protocol.js';
 
 // #ENG This scenario requires an explicitly selected test database.
 // #RU Сценарий запускается только на явно указанной тестовой базе.
@@ -29,6 +37,9 @@ const server = spawn(process.execPath, ['server/api-server.mjs'], {
 });
 const userIds = [];
 let workspaceId;
+let syncServer;
+let provider;
+let liveDocument;
 try {
   const [output] = await once(server.stdout, 'data');
   const base = output.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
@@ -109,6 +120,16 @@ try {
   await storage.load(board.id);
   first.getMap('objects').set('note', { text: 'Stored in PostgreSQL' });
   await storage.flush();
+  const snapshot = await storage.snapshot(board.id, 'Перед изменением', owner.user.id);
+  first.getMap('objects').set('later', { text: 'After snapshot' });
+  await storage.flush();
+  const listed = await request(`/api/boards/${board.id}/snapshots`, { cookie: viewer.cookie });
+  assert.equal(listed.snapshots[0].id, snapshot.id);
+  const snapshotData = await request(`/api/boards/${board.id}/snapshots/${snapshot.id}`, {
+    cookie: viewer.cookie,
+  });
+  assert.equal(snapshotData.objects.length, 1);
+  await request(`/api/boards/${board.id}/snapshots/${snapshot.id}`, { status: 401 });
   const restored = new Y.Doc();
   try {
     const restarted = createBoardPersistence(
@@ -120,14 +141,103 @@ try {
     );
     await restarted.load(board.id);
     assert.deepEqual(restored.getMap('objects').get('note'), { text: 'Stored in PostgreSQL' });
+    assert.deepEqual(restored.getMap('objects').get('later'), { text: 'After snapshot' });
   } finally {
     first.destroy();
     restored.destroy();
   }
+
+  const threadsPath = `/api/boards/${board.id}/threads`;
+  await request(threadsPath, { cookie: viewer.cookie, status: 403, body: { body: 'Denied' } });
+  await request(`/api/workspaces/${workspaceId}/members`, {
+    cookie: owner.cookie,
+    body: { email: viewer.user.email, role: 'commenter' },
+  });
+  const { threadId } = await request(threadsPath, {
+    cookie: viewer.cookie,
+    status: 201,
+    body: { body: 'Review the frame', objectId: 'frame' },
+  });
+  await request(`${threadsPath}/${threadId}/comments`, {
+    cookie: owner.cookie,
+    body: { body: 'Done' },
+  });
+  const discussion = await request(threadsPath, { cookie: viewer.cookie });
+  assert.equal(discussion.threads[0].comments.length, 2);
+  assert.equal(discussion.threads[0].comments[0].authorId, viewer.user.id);
+  await request(`${threadsPath}/${threadId}/resolve`, {
+    cookie: viewer.cookie,
+    body: { resolved: true },
+  });
+  await request(`${threadsPath}/${threadId}/comments`, {
+    cookie: owner.cookie,
+    status: 409,
+    body: { body: 'Closed' },
+  });
+  await request(`${threadsPath}/${threadId}/resolve`, {
+    cookie: owner.cookie,
+    body: { resolved: false },
+  });
+
+  syncServer = spawn(process.execPath, ['server/sync-server.mjs'], {
+    env: { ...env, AMARTU_WS_HOST: '127.0.0.1', AMARTU_WS_PORT: '0' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const [syncOutput] = await once(syncServer.stdout, 'data');
+  const websocketUrl = syncOutput.toString().match(/ws:\/\/127\.0\.0\.1:\d+/)[0];
+  class AuthenticatedSocket extends WebSocket {
+    constructor(url, protocols) {
+      super(url, protocols, { headers: { Cookie: owner.cookie, Origin: 'http://localhost:3000' } });
+    }
+  }
+  liveDocument = new Y.Doc();
+  provider = new WebsocketProvider(websocketUrl, board.id, liveDocument, {
+    WebSocketPolyfill: AuthenticatedSocket,
+    disableBc: true,
+  });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Sync timed out')), 10000);
+    provider.on('sync', (synced) => {
+      if (synced) {
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+  });
+  const replies = new Map();
+  provider.messageHandlers[STORAGE_MESSAGE] = (_encoder, decoder) => {
+    const value = readStoragePayload(decoder);
+    replies.get(value.id)?.(value);
+  };
+  const rpc = (message) =>
+    new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Storage acknowledgement timed out')),
+        10000,
+      );
+      replies.set(message.id, (value) => {
+        clearTimeout(timeout);
+        replies.delete(message.id);
+        value.error ? reject(new Error(value.error)) : resolve(value);
+      });
+      provider.ws.send(encodeStorageMessage(message));
+    });
+  liveDocument.getMap('objects').set('acknowledged', { text: 'Durable via WebSocket' });
+  const acknowledgement = await rpc({ id: 1, action: 'save' });
+  assert.equal(acknowledgement.saved, true);
+  const savedSnapshot = await rpc({ id: 2, action: 'snapshot', title: 'WebSocket snapshot' });
+  const liveSnapshot = await request(
+    `/api/boards/${board.id}/snapshots/${savedSnapshot.snapshot.id}`,
+    { cookie: owner.cookie },
+  );
+  assert.ok(liveSnapshot.objects.some((object) => object.text === 'Durable via WebSocket'));
   console.log(
     'PASS PostgreSQL migrations, sessions, workspace roles, last-owner protection and Yjs recovery',
   );
 } finally {
+  provider?.destroy();
+  liveDocument?.destroy();
+  syncServer?.kill();
   server.kill();
   // #ENG Remove only records created by this run.
   // #RU Удаляем только записи, созданные этим запуском.

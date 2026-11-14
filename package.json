@@ -17,8 +17,8 @@
     "test": "node --test test/*.test.mjs",
     "test:database": "node test/database.integration.mjs",
     "typecheck": "tsc --noEmit",
-    "format": "prettier --write src server test dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs",
-    "format:check": "prettier --check src server test dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs"
+    "format": "prettier --write src server test scripts dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs",
+    "format:check": "prettier --check src server test scripts dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs"
   },
   "dependencies": {
     "konva": "^9.2.0",

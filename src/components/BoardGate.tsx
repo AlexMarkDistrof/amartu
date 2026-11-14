@@ -42,6 +42,7 @@ export default function BoardGate() {
       <App
         readOnly={Boolean(board && !['owner', 'editor'].includes(board.role || ''))}
         title={board?.title}
+        role={board?.role}
       />
     </Suspense>
   );

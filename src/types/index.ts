@@ -1,6 +1,6 @@
 export interface CanvasObject {
   id: string;
-  type: 'sticky' | 'shape' | 'text' | 'arrow' | 'pen' | 'rect' | 'circle' | 'triangle';
+  type: 'sticky' | 'shape' | 'text' | 'arrow' | 'pen' | 'rect' | 'circle' | 'triangle' | 'frame';
   x: number;
   y: number;
   width: number;

@@ -1,7 +1,13 @@
 import http from 'node:http';
 import './env.mjs';
 import { createRequire } from 'node:module';
-import { getBoardRole } from './session-user.mjs';
+import { getBoardRole, getCurrentUser } from './session-user.mjs';
+import * as decoding from 'lib0/decoding';
+import {
+  STORAGE_MESSAGE,
+  encodeStorageMessage,
+  readStoragePayload,
+} from '../src/lib/storage-protocol.js';
 import { isBoardId } from '../src/lib/board-id.js';
 import { isReadOnlyMessage } from './readonly-protocol.mjs';
 import { createBoardPersistence } from './board-persistence.mjs';
@@ -41,7 +47,43 @@ wss.on('connection', (socket, request, boardId, initialRole) => {
   if (!requireAuth) return;
   const handlers = socket.listeners('message');
   socket.removeAllListeners('message');
-  socket.on('message', (data) => {
+  socket.on('message', async (data) => {
+    const decoder = decoding.createDecoder(new Uint8Array(data));
+    let message;
+    try {
+      if (decoding.readVarUint(decoder) === STORAGE_MESSAGE) {
+        message = readStoragePayload(decoder);
+        if (!Number.isSafeInteger(message.id) || !['save', 'snapshot'].includes(message.action))
+          throw new Error('Invalid storage request');
+        const currentRole = await getBoardRole(request, boardId);
+        if (!currentRole) throw new Error('Access revoked');
+        if (!['owner', 'editor'].includes(currentRole)) {
+          if (message.action === 'snapshot') throw new Error('Editing permission required');
+          if (socket.readyState === WebSocket.OPEN)
+            socket.send(encodeStorageMessage({ id: message.id, readonly: true }));
+          return;
+        }
+        let snapshot;
+        if (message.action === 'snapshot') {
+          if (
+            typeof message.title !== 'string' ||
+            !message.title.trim() ||
+            message.title.length > 160
+          )
+            throw new Error('Invalid snapshot title');
+          const user = await getCurrentUser(request);
+          if (!user) throw new Error('Session expired');
+          snapshot = await persistence.snapshot(boardId, message.title.trim(), user.id);
+        } else await persistence.flushBoard(boardId);
+        if (socket.readyState === WebSocket.OPEN)
+          socket.send(encodeStorageMessage({ id: message.id, saved: true, snapshot }));
+        return;
+      }
+    } catch (error) {
+      if (socket.readyState === WebSocket.OPEN)
+        socket.send(encodeStorageMessage({ id: message?.id, error: error.message }));
+      return;
+    }
     if (!['owner', 'editor'].includes(role) && !isReadOnlyMessage(data)) return;
     handlers.forEach((handler) => handler.call(socket, data));
   });

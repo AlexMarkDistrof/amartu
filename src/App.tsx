@@ -9,11 +9,21 @@ import { ContextMenu } from './components/ContextMenu';
 import { TemplatesModal } from './components/TemplatesModal';
 import { SyncStatus } from './components/SyncStatus';
 import { BoardHeader } from './components/BoardHeader';
+import { CommentsPanel } from './components/CommentsPanel';
+import { syncConfig } from './lib/config';
 import { awareness } from './lib/yjs';
 import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
 
-function App({ readOnly = false, title }: { readOnly?: boolean; title?: string }) {
+function App({
+  readOnly = false,
+  title,
+  role = 'editor',
+}: {
+  readOnly?: boolean;
+  title?: string;
+  role?: string;
+}) {
   const { contextMenu, setContextMenu, isTemplatesOpen, setTemplatesOpen } = useCanvasStore();
 
   useEffect(() => {
@@ -33,6 +43,7 @@ function App({ readOnly = false, title }: { readOnly?: boolean; title?: string }
       {!readOnly && <TextEditor />}
       <ZoomControls />
       <RemoteCursors />
+      {syncConfig.managed && <CommentsPanel role={role} />}
 
       {!readOnly && contextMenu && (
         <ContextMenu

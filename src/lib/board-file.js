@@ -1,7 +1,17 @@
 // #ENG Validate the entire file before inserting any objects into the shared document.
 // #RU Проверяем файл целиком перед добавлением объектов в общий документ.
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
-const types = new Set(['sticky', 'shape', 'text', 'rect', 'circle', 'triangle', 'arrow', 'pen']);
+const types = new Set([
+  'sticky',
+  'shape',
+  'text',
+  'rect',
+  'circle',
+  'triangle',
+  'arrow',
+  'pen',
+  'frame',
+]);
 const numberFields = [
   'x',
   'y',

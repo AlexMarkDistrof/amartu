@@ -3,6 +3,7 @@ export interface Account {
   email: string;
   displayName: string;
 }
+declare const __AMARTU_API_URL__: string;
 export interface Workspace {
   id: string;
   name: string;
@@ -20,6 +21,7 @@ export interface Board {
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const base =
     window.__AMARTU_CONFIG__?.apiUrl ||
+    __AMARTU_API_URL__ ||
     `${window.location.protocol}//${window.location.hostname}:4000`;
   const response = await fetch(`${base}${path}`, {
     ...options,

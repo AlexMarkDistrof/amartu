@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useCanvasStore, ToolType } from '../stores/canvasStore';
 import { undoManager } from '../lib/yjs';
+import { Frame } from 'lucide-react';
 
 const COLORS = [
   '#fef08a',
@@ -258,6 +259,14 @@ export function Toolbar() {
         >
           {Icons.pen}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
+        </button>
+
+        <button
+          onClick={() => handleToolClick('frame', false)}
+          title="Фрейм"
+          className={`flex h-12 w-12 items-center justify-center rounded-xl ${tool === 'frame' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
+        >
+          <Frame size={22} />
         </button>
 
         <button

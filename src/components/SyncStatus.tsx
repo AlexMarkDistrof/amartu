@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   getSyncStatus,
   subscribeToSyncStatus,
   type SyncStatus as SyncStatusType,
+  getSaveStatus,
+  subscribeToSaveStatus,
 } from '../lib/yjs';
 
 const statusLabel: Record<SyncStatusType, string> = {
@@ -13,6 +15,14 @@ const statusLabel: Record<SyncStatusType, string> = {
 
 export function SyncStatus() {
   const [status, setStatus] = useState(getSyncStatus);
+  const saved = useSyncExternalStore(subscribeToSaveStatus, getSaveStatus);
+  const savedLabel = {
+    saving: 'Сохранение…',
+    saved: 'Сохранено на сервере',
+    error: 'Сохранение не подтверждено',
+    local: 'Локальная сессия',
+    readonly: 'Просмотр',
+  }[saved];
 
   useEffect(() => subscribeToSyncStatus(setStatus), []);
 
@@ -25,13 +35,17 @@ export function SyncStatus() {
       <span
         className={`h-2 w-2 rounded-full ${
           status === 'connected'
-            ? 'bg-emerald-500'
+            ? saved === 'error'
+              ? 'bg-red-500'
+              : saved === 'saving'
+                ? 'bg-amber-400 animate-pulse'
+                : 'bg-emerald-500'
             : status === 'connecting'
               ? 'bg-amber-400 animate-pulse'
               : 'bg-red-500'
         }`}
       />
-      {statusLabel[status]}
+      {status === 'connected' ? savedLabel : statusLabel[status]}
     </div>
   );
 }

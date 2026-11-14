@@ -1,10 +1,12 @@
 import { Check, Copy, Download, Upload } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { syncConfig } from '../lib/config';
 import { objectsMap, ydoc, undoManager } from '../lib/yjs';
 import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib/board-file.js';
 import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
+import { BoardHistory } from './BoardHistory';
 
 export function BoardHeader({
   readOnly = false,
@@ -14,6 +16,7 @@ export function BoardHeader({
   title?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -138,6 +141,20 @@ export function BoardHeader({
         </button>
       )}
       {readOnly && <span className="text-xs text-gray-500">Просмотр</span>}
+      {syncConfig.managed && (
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          className="rounded-lg px-2 py-1 text-sm text-gray-600 hover:bg-gray-100"
+        >
+          История
+        </button>
+      )}
+      {historyOpen &&
+        createPortal(
+          <BoardHistory readOnly={readOnly} onClose={() => setHistoryOpen(false)} />,
+          document.body,
+        )}
       {message && (
         <div
           role="status"

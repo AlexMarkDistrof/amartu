@@ -22,6 +22,7 @@ import {
 import { useCanvasStore } from '../stores/canvasStore';
 import { objectsMap, awareness } from '../lib/yjs';
 import { generateUUID } from '../utils/uuid';
+import { syncConfig } from '../lib/config';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import type { CanvasObject } from '../types';
 
@@ -483,7 +484,11 @@ export function SelectionMenu() {
 
       <div className="relative">
         <button
-          onClick={() => setActivePopover(activePopover === 'comment' ? null : 'comment')}
+          onClick={() =>
+            syncConfig.managed
+              ? useCanvasStore.getState().setCommentsOpen(true)
+              : setActivePopover(activePopover === 'comment' ? null : 'comment')
+          }
           className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors ${activePopover === 'comment' ? 'bg-blue-50 text-blue-600' : 'text-gray-700 hover:bg-gray-100'}`}
           title="Комментарии"
         >

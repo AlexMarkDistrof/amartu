@@ -20,6 +20,7 @@ const options = {
     __AMARTU_WS_URL__: JSON.stringify(wsUrl),
     __AMARTU_ROOM__: JSON.stringify(roomName),
     __AMARTU_MANAGED__: JSON.stringify(Boolean(process.env.DATABASE_URL)),
+    __AMARTU_API_URL__: JSON.stringify(process.env.AMARTU_API_URL || ''),
   },
   minify: isBuild,
   logLevel: 'info',
@@ -35,7 +36,8 @@ if (isBuild) {
 
   const { host, hosts, port } = await ctx.serve({
     servedir: 'public',
-    port: 3000,
+    host: process.env.AMARTU_WEB_HOST || '127.0.0.1',
+    port: Number(process.env.AMARTU_WEB_PORT || 3000),
   });
 
   // Совместимость с esbuild < 0.25.0 (host) и >= 0.25.0 (hosts)

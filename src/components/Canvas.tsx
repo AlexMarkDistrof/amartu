@@ -16,9 +16,10 @@ import {
 import { useCanvasStore } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
-import { objectsMap, undoManager, awareness } from '../lib/yjs';
+import { objectsMap, undoManager, awareness, ydoc } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import { connectorPoints } from '../lib/connectors.js';
+import { frameContents } from '../lib/frames.js';
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 5;
@@ -77,6 +78,9 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   const stageRef = useRef<any>(null);
   const transformerRef = useRef<any>(null);
   const arrowStartId = useRef<string | undefined>();
+  const movingFrame = useRef<{ id: string; x: number; y: number; contents: CanvasObject[] } | null>(
+    null,
+  );
 
   function targetObjectId(target: any): string | undefined {
     for (let node = target; node && node !== stageRef.current; node = node.getParent()) {
@@ -287,8 +291,11 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         return;
       }
 
-      if (e.target === e.target.getStage()) {
-        if (['rect', 'circle', 'triangle'].includes(tool)) {
+      if (
+        e.target === e.target.getStage() ||
+        objectsMap.get(targetObjectId(e.target) || '')?.type === 'frame'
+      ) {
+        if (['rect', 'circle', 'triangle', 'frame'].includes(tool)) {
           setDrawingShape({ x, y, w: 0, h: 0, type: tool });
         } else if (tool === 'sticky' || tool === 'text') {
           const newObj: CanvasObject = {
@@ -349,8 +356,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
     if (drawingShape) {
       const isDrag = Math.abs(drawingShape.w) > 10 || Math.abs(drawingShape.h) > 10;
-      const w = isDrag ? Math.abs(drawingShape.w) : 120;
-      const h = isDrag ? Math.abs(drawingShape.h) : 120;
+      const w = isDrag ? Math.abs(drawingShape.w) : drawingShape.type === 'frame' ? 600 : 120;
+      const h = isDrag ? Math.abs(drawingShape.h) : drawingShape.type === 'frame' ? 400 : 120;
       const finalX = isDrag
         ? Math.min(drawingShape.x, drawingShape.x + drawingShape.w)
         : drawingShape.x;
@@ -366,6 +373,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         width: w,
         height: h,
         color: shapeColor,
+        ...(drawingShape.type === 'frame' && { text: 'Фрейм', color: '#ffffff' }),
         zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
       };
       objectsMap.set(newObj.id, newObj);
@@ -446,6 +454,22 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   const handleDragEnd = (id: string, e: any) => {
     const obj = objectsMap.get(id);
     if (!obj || obj.isLocked) return;
+    if (obj.type === 'frame' && movingFrame.current?.id === id) {
+      const frame = movingFrame.current;
+      const dx = e.target.x() - frame.x;
+      const dy = e.target.y() - frame.y;
+      ydoc.transact(() => {
+        objectsMap.set(id, { ...obj, x: e.target.x(), y: e.target.y() });
+        frame.contents.forEach((original) => {
+          const current = objectsMap.get(original.id);
+          if (current && !current.isLocked)
+            objectsMap.set(current.id, { ...current, x: original.x + dx, y: original.y + dy });
+        });
+      });
+      movingFrame.current = null;
+      undoManager.stopCapturing();
+      return;
+    }
     if (obj.type === 'arrow') {
       const { startObjectId, endObjectId, ...detached } = obj;
       objectsMap.set(id, {
@@ -473,7 +497,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       ...obj,
       x: node.x(),
       y: node.y(),
-      rotation: node.rotation(),
+      rotation: obj.type === 'frame' ? 0 : node.rotation(),
       width: Math.max(20, obj.width * scaleX),
       height: Math.max(20, obj.height * scaleY),
     });
@@ -522,171 +546,215 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       <BackgroundGrid width={viewport.width} height={viewport.height} />
 
       <Layer>
-        {objects.map((obj) => {
-          const isSelected = selectedIds.includes(obj.id);
-          const isDraggable = !readOnly && tool === 'select' && !obj.isLocked;
+        {[...objects]
+          .sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame'))
+          .map((obj) => {
+            const isSelected = selectedIds.includes(obj.id);
+            const isDraggable = !readOnly && tool === 'select' && !obj.isLocked;
 
-          if (obj.type === 'arrow') {
-            return (
-              <Arrow
-                key={obj.id}
-                id={obj.id}
-                x={obj.x}
-                y={obj.y}
-                points={connectorPoints(obj, objectsMap)}
-                stroke={isSelected ? '#3b82f6' : obj.color}
-                fill={isSelected ? '#3b82f6' : obj.color}
-                strokeWidth={3}
-                pointerLength={10}
-                pointerWidth={10}
-                onClick={(e) => handleObjectClick(obj.id, e)}
-                draggable={isDraggable}
-                onDragEnd={(e) => handleDragEnd(obj.id, e)}
-              />
-            );
-          }
+            if (obj.type === 'arrow') {
+              return (
+                <Arrow
+                  key={obj.id}
+                  id={obj.id}
+                  x={obj.x}
+                  y={obj.y}
+                  points={connectorPoints(obj, objectsMap)}
+                  stroke={isSelected ? '#3b82f6' : obj.color}
+                  fill={isSelected ? '#3b82f6' : obj.color}
+                  strokeWidth={3}
+                  pointerLength={10}
+                  pointerWidth={10}
+                  onClick={(e) => handleObjectClick(obj.id, e)}
+                  draggable={isDraggable}
+                  onDragEnd={(e) => handleDragEnd(obj.id, e)}
+                />
+              );
+            }
 
-          if (obj.type === 'pen') {
-            return (
-              <Line
-                key={obj.id}
-                id={obj.id}
-                x={obj.x}
-                y={obj.y}
-                points={obj.points || []}
-                stroke={obj.color}
-                strokeWidth={obj.strokeWidth || 3}
-                opacity={obj.opacity ?? 1}
-                lineCap="round"
-                lineJoin="round"
-                tension={0.5}
-                onClick={(e) => handleObjectClick(obj.id, e)}
-                draggable={isDraggable}
-                onDragEnd={(e) => handleDragEnd(obj.id, e)}
-              />
-            );
-          }
-
-          return (
-            <Group
-              key={obj.id}
-              id={obj.id}
-              x={obj.x}
-              y={obj.y}
-              rotation={obj.rotation}
-              draggable={isDraggable}
-              onDragEnd={(e) => handleDragEnd(obj.id, e)}
-              onClick={(e) => handleObjectClick(obj.id, e)}
-              onDblClick={(e) => handleObjectDblClick(obj.id, e)}
-              onTransformEnd={(e) => handleTransformEnd(obj.id, e)}
-            >
-              {obj.type === 'sticky' && (
-                <Rect
-                  width={obj.width}
-                  height={obj.height}
-                  fill={obj.color}
-                  shadowBlur={6}
-                  shadowOpacity={0.1}
-                  shadowOffsetY={2}
-                  cornerRadius={4}
-                  stroke={isSelected ? '#3b82f6' : undefined}
-                  strokeWidth={isSelected ? 2 : 0}
-                />
-              )}
-              {(obj.type === 'rect' || obj.type === 'shape') && (
-                <Rect
-                  width={obj.width}
-                  height={obj.height}
-                  fill={obj.isTransparent ? 'transparent' : obj.color}
-                  cornerRadius={8}
-                  stroke={
-                    isSelected
-                      ? '#3b82f6'
-                      : obj.isTransparent
-                        ? obj.strokeColor || '#94a3b8'
-                        : 'transparent'
-                  }
-                  strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
-                />
-              )}
-              {obj.type === 'circle' && (
-                <Ellipse
-                  radiusX={obj.width / 2}
-                  radiusY={obj.height / 2}
-                  x={obj.width / 2}
-                  y={obj.height / 2}
-                  fill={obj.isTransparent ? 'transparent' : obj.color}
-                  stroke={
-                    isSelected
-                      ? '#3b82f6'
-                      : obj.isTransparent
-                        ? obj.strokeColor || '#94a3b8'
-                        : 'transparent'
-                  }
-                  strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
-                />
-              )}
-              {obj.type === 'triangle' && (
+            if (obj.type === 'pen') {
+              return (
                 <Line
-                  points={[obj.width / 2, 0, obj.width, obj.height, 0, obj.height]}
-                  closed
-                  fill={obj.isTransparent ? 'transparent' : obj.color}
-                  stroke={
-                    isSelected
-                      ? '#3b82f6'
-                      : obj.isTransparent
-                        ? obj.strokeColor || '#94a3b8'
-                        : 'transparent'
-                  }
-                  strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
+                  key={obj.id}
+                  id={obj.id}
+                  x={obj.x}
+                  y={obj.y}
+                  points={obj.points || []}
+                  stroke={obj.color}
+                  strokeWidth={obj.strokeWidth || 3}
+                  opacity={obj.opacity ?? 1}
+                  lineCap="round"
+                  lineJoin="round"
+                  tension={0.5}
+                  onClick={(e) => handleObjectClick(obj.id, e)}
+                  draggable={isDraggable}
+                  onDragEnd={(e) => handleDragEnd(obj.id, e)}
                 />
-              )}
+              );
+            }
 
-              {(obj.text || obj.type === 'text') && editingId !== obj.id && (
-                <Text
-                  text={obj.text ?? ''}
-                  width={obj.width}
-                  height={obj.height}
-                  padding={obj.type === 'text' ? 0 : 12}
-                  align={obj.align || (obj.type === 'text' ? 'left' : 'center')}
-                  verticalAlign={obj.type === 'text' ? 'top' : 'middle'}
-                  fontSize={obj.fontSize || (obj.type === 'text' ? 24 : 16)}
-                  fontFamily={obj.fontFamily || 'Inter, sans-serif'}
-                  fontStyle={obj.isBold ? 'bold' : 'normal'}
-                  fill={obj.textColor || (obj.type === 'text' ? '#1f2937' : '#000000')}
-                  wrap="word"
-                />
-              )}
-
-              {obj.tags && obj.tags.length > 0 && (
-                <Group y={obj.height + 5}>
-                  {obj.tags.map((tag, i) => (
+            return (
+              <Group
+                key={obj.id}
+                id={obj.id}
+                x={obj.x}
+                y={obj.y}
+                rotation={obj.rotation}
+                draggable={isDraggable}
+                onDragStart={() => {
+                  if (obj.type !== 'frame') return;
+                  undoManager.stopCapturing();
+                  movingFrame.current = {
+                    id: obj.id,
+                    x: obj.x,
+                    y: obj.y,
+                    contents: frameContents(obj, objects),
+                  };
+                }}
+                onDragMove={(event) => {
+                  const frame = movingFrame.current;
+                  if (!frame || frame.id !== obj.id) return;
+                  frame.contents.forEach((child) => {
+                    const node = stageRef.current?.findOne('#' + child.id);
+                    node?.position({
+                      x: child.x + event.target.x() - frame.x,
+                      y: child.y + event.target.y() - frame.y,
+                    });
+                  });
+                }}
+                onDragEnd={(e) => handleDragEnd(obj.id, e)}
+                onClick={(e) => handleObjectClick(obj.id, e)}
+                onDblClick={(e) => handleObjectDblClick(obj.id, e)}
+                onTransformEnd={(e) => handleTransformEnd(obj.id, e)}
+              >
+                {obj.type === 'frame' && (
+                  <>
                     <Rect
-                      key={tag}
-                      x={i * 50}
-                      width={45}
-                      height={16}
-                      fill="#e5e7eb"
-                      cornerRadius={8}
+                      width={obj.width}
+                      height={obj.height}
+                      fill={obj.color}
+                      stroke={isSelected ? '#3b82f6' : '#94a3b8'}
+                      strokeWidth={1 / scale}
+                      cornerRadius={4}
                     />
-                  ))}
-                  {obj.tags.map((tag, i) => (
                     <Text
-                      key={`text-${tag}`}
-                      x={i * 50}
-                      y={3}
-                      width={45}
-                      text={tag}
-                      fontSize={10}
-                      align="center"
-                      fill="#4b5563"
+                      y={-28}
+                      width={obj.width}
+                      text={editingId === obj.id ? '' : obj.text || 'Фрейм'}
+                      fontSize={18}
+                      fill="#475569"
                     />
-                  ))}
-                </Group>
-              )}
-            </Group>
-          );
-        })}
+                  </>
+                )}
+                {obj.type === 'sticky' && (
+                  <Rect
+                    width={obj.width}
+                    height={obj.height}
+                    fill={obj.color}
+                    shadowBlur={6}
+                    shadowOpacity={0.1}
+                    shadowOffsetY={2}
+                    cornerRadius={4}
+                    stroke={isSelected ? '#3b82f6' : undefined}
+                    strokeWidth={isSelected ? 2 : 0}
+                  />
+                )}
+                {(obj.type === 'rect' || obj.type === 'shape') && (
+                  <Rect
+                    width={obj.width}
+                    height={obj.height}
+                    fill={obj.isTransparent ? 'transparent' : obj.color}
+                    cornerRadius={8}
+                    stroke={
+                      isSelected
+                        ? '#3b82f6'
+                        : obj.isTransparent
+                          ? obj.strokeColor || '#94a3b8'
+                          : 'transparent'
+                    }
+                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
+                  />
+                )}
+                {obj.type === 'circle' && (
+                  <Ellipse
+                    radiusX={obj.width / 2}
+                    radiusY={obj.height / 2}
+                    x={obj.width / 2}
+                    y={obj.height / 2}
+                    fill={obj.isTransparent ? 'transparent' : obj.color}
+                    stroke={
+                      isSelected
+                        ? '#3b82f6'
+                        : obj.isTransparent
+                          ? obj.strokeColor || '#94a3b8'
+                          : 'transparent'
+                    }
+                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
+                  />
+                )}
+                {obj.type === 'triangle' && (
+                  <Line
+                    points={[obj.width / 2, 0, obj.width, obj.height, 0, obj.height]}
+                    closed
+                    fill={obj.isTransparent ? 'transparent' : obj.color}
+                    stroke={
+                      isSelected
+                        ? '#3b82f6'
+                        : obj.isTransparent
+                          ? obj.strokeColor || '#94a3b8'
+                          : 'transparent'
+                    }
+                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
+                  />
+                )}
+
+                {obj.type !== 'frame' &&
+                  (obj.text || obj.type === 'text') &&
+                  editingId !== obj.id && (
+                    <Text
+                      text={obj.text ?? ''}
+                      width={obj.width}
+                      height={obj.height}
+                      padding={obj.type === 'text' ? 0 : 12}
+                      align={obj.align || (obj.type === 'text' ? 'left' : 'center')}
+                      verticalAlign={obj.type === 'text' ? 'top' : 'middle'}
+                      fontSize={obj.fontSize || (obj.type === 'text' ? 24 : 16)}
+                      fontFamily={obj.fontFamily || 'Inter, sans-serif'}
+                      fontStyle={obj.isBold ? 'bold' : 'normal'}
+                      fill={obj.textColor || (obj.type === 'text' ? '#1f2937' : '#000000')}
+                      wrap="word"
+                    />
+                  )}
+
+                {obj.tags && obj.tags.length > 0 && (
+                  <Group y={obj.height + 5}>
+                    {obj.tags.map((tag, i) => (
+                      <Rect
+                        key={tag}
+                        x={i * 50}
+                        width={45}
+                        height={16}
+                        fill="#e5e7eb"
+                        cornerRadius={8}
+                      />
+                    ))}
+                    {obj.tags.map((tag, i) => (
+                      <Text
+                        key={`text-${tag}`}
+                        x={i * 50}
+                        y={3}
+                        width={45}
+                        text={tag}
+                        fontSize={10}
+                        align="center"
+                        fill="#4b5563"
+                      />
+                    ))}
+                  </Group>
+                )}
+              </Group>
+            );
+          })}
 
         {drawingShape && (
           <Rect
@@ -744,7 +812,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           boundBoxFunc={(oldBox, newBox) =>
             newBox.width < 20 || newBox.height < 20 ? oldBox : newBox
           }
-          rotateEnabled={true}
+          rotateEnabled={objectsMap.get(selectedIds[0])?.type !== 'frame'}
           borderStroke="#3b82f6"
           anchorStroke="#3b82f6"
           anchorFill="#ffffff"

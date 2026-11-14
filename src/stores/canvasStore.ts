@@ -2,7 +2,16 @@ import { create } from 'zustand';
 import type { CanvasObject } from '../types';
 
 export type ToolType =
-  'select' | 'sticky' | 'shape' | 'text' | 'arrow' | 'pen' | 'rect' | 'circle' | 'triangle';
+  | 'select'
+  | 'sticky'
+  | 'shape'
+  | 'text'
+  | 'arrow'
+  | 'pen'
+  | 'rect'
+  | 'circle'
+  | 'triangle'
+  | 'frame';
 
 interface CanvasState {
   scale: number;
@@ -13,6 +22,7 @@ interface CanvasState {
   clipboard: CanvasObject | null;
   contextMenu: { x: number; y: number } | null;
   isTemplatesOpen: boolean;
+  isCommentsOpen: boolean;
 
   stickyColor: string;
   shapeColor: string;
@@ -28,6 +38,7 @@ interface CanvasState {
   setClipboard: (obj: CanvasObject | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
   setTemplatesOpen: (open: boolean) => void;
+  setCommentsOpen: (open: boolean) => void;
   setStickyColor: (color: string) => void;
   setShapeColor: (color: string) => void;
   setPenColor: (color: string) => void;
@@ -44,6 +55,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   clipboard: null,
   contextMenu: null,
   isTemplatesOpen: false,
+  isCommentsOpen: false,
   stickyColor: '#fef08a',
   shapeColor: '#bfdbfe',
   penColor: '#1f2937',
@@ -58,6 +70,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   setClipboard: (clipboard) => set({ clipboard }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setTemplatesOpen: (isTemplatesOpen) => set({ isTemplatesOpen }),
+  setCommentsOpen: (isCommentsOpen) => set({ isCommentsOpen }),
   setStickyColor: (stickyColor) => set({ stickyColor }),
   setShapeColor: (shapeColor) => set({ shapeColor }),
   setPenColor: (penColor) => set({ penColor }),

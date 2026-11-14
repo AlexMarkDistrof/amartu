@@ -92,7 +92,16 @@ async function waitHttp(url) {
 
 function stop() {
   stopping = true;
-  children.forEach((child) => child.kill('SIGTERM'));
+  // #ENG IPC gives Windows children time to flush writes before a forced fallback.
+  // #RU IPC позволяет дочерним процессам Windows завершить запись перед принудительным резервным завершением.
+  children.forEach((child) => {
+    if (child.connected) child.send({ type: 'shutdown' }, () => undefined);
+    else child.kill('SIGTERM');
+    const timer = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGTERM');
+    }, 5000);
+    timer.unref();
+  });
 }
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
@@ -139,7 +148,9 @@ try {
   await run(process.execPath, ['server/migrate.mjs']);
   await npm('run build');
   for (const entry of ['server/api-server.mjs', 'server/sync-server.mjs', 'dev.mjs']) {
-    const child = launch(process.execPath, [entry]);
+    const child = launch(process.execPath, [entry], {
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+    });
     children.push(child);
     child.once('error', (error) => {
       console.error(error.message);

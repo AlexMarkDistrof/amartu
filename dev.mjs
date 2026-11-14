@@ -46,4 +46,16 @@ if (isBuild) {
   console.log(`🚀 Dev server: http://${displayHost}:${port}`);
   console.log('   Файлы пересобираются автоматически, но браузер нужно обновлять вручную (F5).');
   console.log('   Останови через Ctrl+C.');
+  let stopping = false;
+  const stopDev = async () => {
+    if (stopping) return;
+    stopping = true;
+    await ctx.dispose();
+    if (process.connected) process.disconnect();
+  };
+  process.once('SIGINT', stopDev);
+  process.once('SIGTERM', stopDev);
+  process.on('message', (message) => {
+    if (message?.type === 'shutdown') void stopDev();
+  });
 }

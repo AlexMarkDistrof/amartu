@@ -418,9 +418,16 @@ const server = http.createServer(async (request, response) => {
 
 server.listen(port, host, () => console.log(`Amartu API: http://${host}:${server.address().port}`));
 
+let shuttingDown = false;
 const shutdown = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close();
   await closePool();
+  if (process.connected) process.disconnect();
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('message', (message) => {
+  if (message?.type === 'shutdown') void shutdown();
+});

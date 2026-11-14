@@ -150,7 +150,11 @@ async function shutdown() {
   } finally {
     docs.forEach((document) => document.destroy());
     await closePool();
+    if (process.connected) process.disconnect();
   }
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('message', (message) => {
+  if (message?.type === 'shutdown') void shutdown();
+});

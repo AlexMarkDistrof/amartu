@@ -16,6 +16,7 @@
     "build": "tailwindcss -i ./src/index.css -o ./public/bundle.css --minify && node dev.mjs --build",
     "test": "node --test test/*.test.mjs",
     "test:database": "node test/database.integration.mjs",
+    "test:browser": "npm run build && playwright test --config test/browser/playwright.config.mjs",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src server test scripts dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs",
     "format:check": "prettier --check src server test scripts dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs"
@@ -34,6 +35,7 @@
     "zustand": "^4.4.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^20.10.5",
     "@types/react": "^18.2.43",
     "@types/react-dom": "^18.2.17",

@@ -1,7 +1,7 @@
 import { Check, Palette, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { useId, useState, type CSSProperties } from 'react';
 import { THEMES } from '../lib/themes.js';
+import { ModalDialog } from './ModalDialog';
 import { useTheme } from './ThemeProvider';
 
 export function ThemeGallery() {
@@ -45,10 +45,6 @@ export function ThemeGallery() {
 export function ThemePicker() {
   const titleId = useId();
   const [open, setOpen] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
-  }, [open]);
   return (
     <>
       <button
@@ -60,15 +56,12 @@ export function ThemePicker() {
       >
         <Palette size={18} />
       </button>
-      {createPortal(
-        <dialog
-          ref={dialog}
-          aria-labelledby={titleId}
+      {open && (
+        <ModalDialog
+          labelledBy={titleId}
           className="theme-dialog"
+          closeOnBackdrop
           onClose={() => setOpen(false)}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) dialog.current?.close();
-          }}
         >
           <div className="theme-dialog-content">
             <header>
@@ -80,24 +73,19 @@ export function ThemePicker() {
                 type="button"
                 className="icon-button"
                 aria-label="Закрыть оформление"
-                onClick={() => dialog.current?.close()}
+                onClick={() => setOpen(false)}
               >
                 <X size={20} />
               </button>
             </header>
             <ThemeGallery />
             <footer>
-              <button
-                type="button"
-                className="button-primary"
-                onClick={() => dialog.current?.close()}
-              >
+              <button type="button" className="button-primary" onClick={() => setOpen(false)}>
                 Готово
               </button>
             </footer>
           </div>
-        </dialog>,
-        document.body,
+        </ModalDialog>
       )}
     </>
   );

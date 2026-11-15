@@ -416,7 +416,10 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-server.listen(port, host, () => console.log(`Amartu API: http://${host}:${server.address().port}`));
+server.listen(port, host, () => {
+  console.log(`Amartu API: http://${host}:${server.address().port}`);
+  if (process.connected) process.send({ type: 'listening', port: server.address().port });
+});
 
 let shuttingDown = false;
 const shutdown = async () => {

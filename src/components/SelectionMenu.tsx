@@ -21,7 +21,7 @@ import {
   Square,
 } from 'lucide-react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { objectsMap, awareness } from '../lib/yjs';
+import { objectsMap, awareness, undoManager } from '../lib/yjs';
 import { generateUUID } from '../utils/uuid';
 import { syncConfig } from '../lib/config';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
@@ -80,13 +80,13 @@ export function SelectionMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handlePointerDownOutside = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setActivePopover(null);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
   }, []);
 
   useEffect(() => {
@@ -298,7 +298,11 @@ export function SelectionMenu() {
               title={label}
               aria-label={label}
               aria-pressed={(obj.align || (obj.type === 'text' ? 'left' : 'center')) === value}
-              onClick={() => handleUpdate({ align: value })}
+              onClick={() => {
+                undoManager.stopCapturing();
+                handleUpdate({ align: value });
+                undoManager.stopCapturing();
+              }}
               className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors ${(obj.align || (obj.type === 'text' ? 'left' : 'center')) === value ? 'bg-blue-100 text-blue-600' : 'text-gray-700 hover:bg-gray-100'}`}
             >
               <Icon size={17} strokeWidth={1.5} />
@@ -326,6 +330,8 @@ export function SelectionMenu() {
                 {COLORS.map((c) => (
                   <button
                     key={c}
+                    aria-label={`Цвет текста ${c}`}
+                    aria-pressed={obj.textColor === c}
                     onClick={() => {
                       handleUpdate({ textColor: c });
                       setActivePopover(null);
@@ -358,6 +364,8 @@ export function SelectionMenu() {
                 {COLORS.map((c) => (
                   <button
                     key={c}
+                    aria-label={`Цвет фона ${c}`}
+                    aria-pressed={!obj.isTransparent && obj.color === c}
                     onClick={() => {
                       handleUpdate({ color: c, isTransparent: false });
                       setActivePopover(null);

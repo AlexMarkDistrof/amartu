@@ -808,6 +808,10 @@ a {
   margin-top: 28px;
 }
 
+.editor-dialog {
+  color: var(--fg);
+}
+
 /* #ENG Compatibility tokens keep existing editor controls aligned with the theme during migration. */
 /* #RU Токены совместимости согласуют существующие элементы редактора с выбранной темой. */
 .theme-scope .bg-white,

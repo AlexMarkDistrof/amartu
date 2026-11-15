@@ -1,6 +1,6 @@
 // #ENG Commit against the current object so remote changes and deletions are respected.
 // #RU Сохранение учитывает актуальное состояние объекта, удаление и изменения коллег.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCanvasStore } from '../stores/canvasStore';
 import { objectsMap } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
@@ -14,7 +14,7 @@ export function TextEditor() {
   const finished = useRef(false);
   const initialText = useRef('');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (obj) {
       finished.current = false;
       initialText.current = obj.text || '';
@@ -39,6 +39,7 @@ export function TextEditor() {
     setEditingId(null);
   };
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleBlur();

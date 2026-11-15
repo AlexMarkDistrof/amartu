@@ -1,6 +1,12 @@
 // #ENG Keep drawing previews local and commit completed gestures to Yjs.
 // #RU Превью рисования остаётся локальным, завершённые действия записываются в Yjs.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import type { Arrow as ArrowNode } from 'konva/lib/shapes/Arrow';
+import type { Layer as LayerNode } from 'konva/lib/Layer';
+import type { KonvaEventObject, Node } from 'konva/lib/Node';
+import type { Stage as StageNode } from 'konva/lib/Stage';
+import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
 import {
   Stage,
   Layer,
@@ -18,13 +24,50 @@ import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
 import { objectsMap, undoManager, awareness, ydoc } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import {
+  useCanvasPointers,
+  zoomAt,
+  type CanvasPointer,
+  type Point,
+} from '../hooks/useCanvasPointers';
 import { connectorPoints } from '../lib/connectors.js';
-import { frameContents } from '../lib/frames.js';
+import { moveObjects, moveSelection, type MoveSelection } from '../lib/board-move.js';
+import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import { useTheme } from './ThemeProvider';
 
-const MIN_SCALE = 0.1;
-const MAX_SCALE = 5;
 const CURSOR_SYNC_INTERVAL = 50;
+const DRAG_THRESHOLD = 5;
+
+type DragGesture = MoveSelection & { anchorId: string; delta: Point };
+type ShapeTool = 'rect' | 'circle' | 'triangle' | 'frame';
+type Gesture =
+  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean }
+  | { kind: 'select' }
+  | { kind: 'move'; id: string; drag: DragGesture | null }
+  | { kind: 'note'; tool: 'sticky' | 'text'; moved: boolean }
+  | { kind: 'pen'; points: number[] }
+  | { kind: 'arrow'; startId?: string }
+  | { kind: 'shape'; tool: ShapeTool };
+
+type CanvasGesture = Gesture & { screenStart: Point; start: Point };
+
+function boundsBetween(start: Point, end: Point) {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    w: Math.abs(end.x - start.x),
+    h: Math.abs(end.y - start.y),
+  };
+}
+
+function canvasPoint(point: Point) {
+  const { scale, stagePos } = useCanvasStore.getState();
+  return { x: (point.x - stagePos.x) / scale, y: (point.y - stagePos.y) / scale };
+}
+
+function movement(gesture: CanvasGesture, point: Point) {
+  return Math.hypot(point.x - gesture.screenStart.x, point.y - gesture.screenStart.y);
+}
 
 const BackgroundGrid = ({ width, height }: { width: number; height: number }) => {
   const { theme } = useTheme();
@@ -58,6 +101,10 @@ const BackgroundGrid = ({ width, height }: { width: number; height: number }) =>
 export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   const { theme } = useTheme();
   const objects = useCanvasObjects();
+  const renderOrder = useMemo(
+    () => [...objects].sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame')),
+    [objects],
+  );
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
@@ -69,7 +116,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     y: number;
     w: number;
     h: number;
-    type: string;
+    type: ShapeTool;
   } | null>(null);
   const [selectionRect, setSelectionRect] = useState<{
     x: number;
@@ -78,32 +125,30 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     h: number;
   } | null>(null);
 
-  const stageRef = useRef<any>(null);
-  const transformerRef = useRef<any>(null);
-  const arrowStartId = useRef<string | undefined>();
-  const movingFrame = useRef<{ id: string; x: number; y: number; contents: CanvasObject[] } | null>(
-    null,
-  );
+  const stageRef = useRef<StageNode>(null);
+  const objectLayerRef = useRef<LayerNode>(null);
+  const transformerRef = useRef<TransformerNode>(null);
+  const gestureRef = useRef<CanvasGesture | null>(null);
+  const previousTap = useRef<{ id: string; type: string; time: number; point: Point } | null>(null);
 
-  function targetObjectId(target: any): string | undefined {
+  function targetObject(target: Node | null) {
     for (let node = target; node && node !== stageRef.current; node = node.getParent()) {
       const object = objectsMap.get(node.id());
-      if (object && object.type !== 'arrow' && object.type !== 'pen') return object.id;
+      if (object) return object;
     }
   }
 
-  const isPanning = useRef(false);
-  const isSelecting = useRef(false);
-  const startPos = useRef({ x: 0, y: 0 });
-  const startStagePos = useRef({ x: 0, y: 0 });
+  function bindingAt(point: Point) {
+    const object = targetObject(stageRef.current?.getIntersection(point) ?? null);
+    if (object && object.type !== 'arrow' && object.type !== 'pen') return object.id;
+  }
+
   const pendingCursor = useRef<{ x: number; y: number } | null>(null);
   const cursorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     scale,
     stagePos,
-    setScale,
-    setStagePos,
     tool,
     selectedIds,
     select,
@@ -112,7 +157,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     clipboard,
     setClipboard,
     setContextMenu,
-    stickyColor,
     shapeColor,
     penColor,
     penWidth,
@@ -143,6 +187,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
         if (
           node &&
+          !readOnly &&
           tool === 'select' &&
           className !== 'Arrow' &&
           className !== 'Line' &&
@@ -157,17 +202,11 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       }
       transformerRef.current.getLayer()?.batchDraw();
     }
-  }, [selectedIds, objects, tool]);
+  }, [selectedIds, objects, tool, readOnly]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (readOnly) return;
-      if (
-        editingId ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return;
+      if (readOnly || editingId || ignoresBoardShortcut(e) || gestureRef.current) return;
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         selectedIds.forEach((id) => {
@@ -206,15 +245,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedIds, select, editingId, clipboard, setClipboard, objects, readOnly]);
 
-  const handleMouseMove = (e: any) => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return;
-
-    const x = (pointer.x - stagePos.x) / scale;
-    const y = (pointer.y - stagePos.y) / scale;
-    pendingCursor.current = { x, y };
+  function publishCursor(screen: Point) {
+    pendingCursor.current = canvasPoint(screen);
     if (!cursorTimer.current) {
       cursorTimer.current = setTimeout(() => {
         if (pendingCursor.current) awareness.setLocalStateField('cursor', pendingCursor.current);
@@ -222,280 +254,389 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         cursorTimer.current = null;
       }, CURSOR_SYNC_INTERVAL);
     }
+  }
 
-    if (tool === 'arrow' && drawingArrow) {
-      setDrawingArrow([drawingArrow[0], drawingArrow[1], x, y]);
-    }
-
-    if (tool === 'pen' && drawingPen) {
-      setDrawingPen([...drawingPen, x, y]);
-    }
-
-    if (drawingShape) {
-      setDrawingShape((prev) => (prev ? { ...prev, w: x - prev.x, h: y - prev.y } : null));
-    }
-
-    if (isPanning.current) {
-      const dx = e.evt.clientX - startPos.current.x;
-      const dy = e.evt.clientY - startPos.current.y;
-      setStagePos({ x: startStagePos.current.x + dx, y: startStagePos.current.y + dy });
-    }
-
-    if (isSelecting.current) {
-      setSelectionRect({
-        x: Math.min(startPos.current.x, x),
-        y: Math.min(startPos.current.y, y),
-        w: Math.abs(x - startPos.current.x),
-        h: Math.abs(y - startPos.current.y),
-      });
-    }
-  };
-
-  const handleMouseLeave = () => {
+  function clearCursor() {
     if (cursorTimer.current) clearTimeout(cursorTimer.current);
     cursorTimer.current = null;
     pendingCursor.current = null;
     awareness.setLocalStateField('cursor', null);
-  };
+  }
 
-  const handleStageMouseDown = (e: any) => {
-    const stage = stageRef.current;
-
-    if (e.evt.button === 2) {
-      isPanning.current = true;
-      startPos.current = { x: e.evt.clientX, y: e.evt.clientY };
-      startStagePos.current = { x: stagePos.x, y: stagePos.y };
-      return;
+  function beginGesture(event: CanvasPointer, screenStart: Point): 'canvas' | 'transform' {
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
+      document.activeElement.blur();
+    const state = useCanvasStore.getState();
+    const target = stageRef.current?.getIntersection(screenStart) ?? null;
+    const transformer = transformerRef.current;
+    if (
+      !readOnly &&
+      tool === 'select' &&
+      event.button === 0 &&
+      transformer &&
+      target?.hasName('_anchor') &&
+      transformer.isAncestorOf(target)
+    ) {
+      previousTap.current = null;
+      return 'transform';
     }
 
-    if (e.evt.button === 0) {
-      if (readOnly) return;
-      const pointer = stage.getPointerPosition();
-      if (!pointer) return;
-      const x = (pointer.x - stagePos.x) / scale;
-      const y = (pointer.y - stagePos.y) / scale;
-
-      if (tool === 'select' && e.target === e.target.getStage()) {
-        select([]);
-        isSelecting.current = true;
-        startPos.current = { x, y };
-        setSelectionRect({ x, y, w: 0, h: 0 });
-        return;
-      }
-
-      if (tool === 'pen') {
-        setDrawingPen([x, y]);
-        return;
-      }
-
-      if (tool === 'arrow') {
-        arrowStartId.current = targetObjectId(e.target);
-        setDrawingArrow([x, y, x, y]);
-        return;
-      }
-
-      if (
-        e.target === e.target.getStage() ||
-        objectsMap.get(targetObjectId(e.target) || '')?.type === 'frame'
-      ) {
-        if (['rect', 'circle', 'triangle', 'frame'].includes(tool)) {
-          setDrawingShape({ x, y, w: 0, h: 0, type: tool });
-        } else if (tool === 'sticky' || tool === 'text') {
-          const newObj: CanvasObject = {
-            id: generateUUID(),
-            type: tool as 'sticky' | 'text',
-            x,
-            y,
-            width: tool === 'sticky' ? 150 : 200,
-            height: tool === 'sticky' ? 150 : 50,
-            text: tool === 'sticky' ? 'Заметка' : 'Текст',
-            color: tool === 'sticky' ? stickyColor : 'transparent',
-            zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
-          };
-          objectsMap.set(newObj.id, newObj);
-        }
-      }
-    }
-  };
-
-  const handleStageMouseUp = (e: any) => {
-    const stage = stageRef.current;
-
-    if (e.evt.button === 2) {
-      isPanning.current = false;
-      if (readOnly) return;
-      const moved =
-        Math.abs(e.evt.clientX - startPos.current.x) > 5 ||
-        Math.abs(e.evt.clientY - startPos.current.y) > 5;
-      if (!moved) {
-        if (e.target === e.target.getStage()) select([]);
-        else {
-          const id = e.target.id();
-          if (id && objectsMap.has(id) && !selectedIds.includes(id)) select([id]);
-        }
-        setContextMenu({ x: e.evt.clientX, y: e.evt.clientY });
-      }
-      return;
-    }
-
-    if (e.evt.button === 0 && isSelecting.current) {
-      isSelecting.current = false;
-      if (selectionRect && (selectionRect.w > 5 || selectionRect.h > 5)) {
-        const selected: string[] = [];
-        objects.forEach((obj) => {
-          const intersects = !(
-            obj.x > selectionRect.x + selectionRect.w ||
-            obj.x + obj.width < selectionRect.x ||
-            obj.y > selectionRect.y + selectionRect.h ||
-            obj.y + obj.height < selectionRect.y
-          );
-          if (intersects) selected.push(obj.id);
-        });
-        select(selected);
-      }
-      setSelectionRect(null);
-      return;
-    }
-
-    if (drawingShape) {
-      const isDrag = Math.abs(drawingShape.w) > 10 || Math.abs(drawingShape.h) > 10;
-      const w = isDrag ? Math.abs(drawingShape.w) : drawingShape.type === 'frame' ? 600 : 120;
-      const h = isDrag ? Math.abs(drawingShape.h) : drawingShape.type === 'frame' ? 400 : 120;
-      const finalX = isDrag
-        ? Math.min(drawingShape.x, drawingShape.x + drawingShape.w)
-        : drawingShape.x;
-      const finalY = isDrag
-        ? Math.min(drawingShape.y, drawingShape.y + drawingShape.h)
-        : drawingShape.y;
-
-      const newObj: CanvasObject = {
-        id: generateUUID(),
-        type: drawingShape.type as any,
-        x: finalX,
-        y: finalY,
-        width: w,
-        height: h,
-        color: shapeColor,
-        ...(drawingShape.type === 'frame' && { text: 'Фрейм', color: '#ffffff' }),
-        zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
+    const object = targetObject(target);
+    const start = canvasPoint(screenStart);
+    let gesture: Gesture | undefined;
+    if (event.button === 2 || (readOnly && event.pointerType !== 'mouse')) {
+      gesture = {
+        kind: 'pan',
+        origin: state.stagePos,
+        moved: false,
+        contextMenu: event.button === 2,
       };
-      objectsMap.set(newObj.id, newObj);
-      setDrawingShape(null);
+    } else if (!readOnly) {
+      if (tool === 'select') {
+        if (object) gesture = { kind: 'move', id: object.id, drag: null };
+        else if (event.pointerType === 'touch')
+          gesture = { kind: 'pan', origin: state.stagePos, moved: false, contextMenu: false };
+        else {
+          select([]);
+          gesture = { kind: 'select' };
+        }
+      } else if (tool === 'pen') {
+        gesture = { kind: 'pen', points: [start.x, start.y] };
+      } else if (tool === 'arrow') {
+        gesture = { kind: 'arrow', startId: bindingAt(screenStart) };
+      } else if (!target || object?.type === 'frame') {
+        if (tool === 'sticky' || tool === 'text') gesture = { kind: 'note', tool, moved: false };
+        if (tool === 'rect' || tool === 'circle' || tool === 'triangle' || tool === 'frame')
+          gesture = { kind: 'shape', tool };
+      }
+    }
+
+    if (gesture?.kind !== 'move') previousTap.current = null;
+    gestureRef.current = gesture ? { ...gesture, screenStart, start } : null;
+    return 'canvas';
+  }
+
+  function moveGesture(event: CanvasPointer, screen: Point) {
+    publishCursor(screen);
+    const gesture = gestureRef.current;
+    if (!gesture) return;
+    const point = canvasPoint(screen);
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
+
+    switch (gesture.kind) {
+      case 'pan':
+        gesture.moved ||= movement(gesture, screen) >= DRAG_THRESHOLD;
+        if (gesture.moved) {
+          useCanvasStore.getState().setStagePos({
+            x: gesture.origin.x + screen.x - gesture.screenStart.x,
+            y: gesture.origin.y + screen.y - gesture.screenStart.y,
+          });
+        }
+        break;
+      case 'select':
+        setSelectionRect(boundsBetween(gesture.start, point));
+        break;
+      case 'move': {
+        if (!gesture.drag && movement(gesture, screen) < DRAG_THRESHOLD) break;
+        previousTap.current = null;
+        const object = objectsMap.get(gesture.id);
+        if (!object || object.isLocked) break;
+        gesture.drag ??= {
+          ...moveSelection(gesture.id, useCanvasStore.getState().selectedIds, objectsMap),
+          anchorId: gesture.id,
+          delta: { x: 0, y: 0 },
+        };
+        gesture.drag.delta = { x: dx, y: dy };
+        previewDrag(gesture.drag, moveObjects(gesture.drag, objectsMap, gesture.drag.delta));
+        break;
+      }
+      case 'note':
+        gesture.moved ||= movement(gesture, screen) >= DRAG_THRESHOLD;
+        break;
+      case 'pen': {
+        const samples = event.nativeEvent.getCoalescedEvents?.() ?? [];
+        for (const sample of samples) {
+          const position = canvasPoint({
+            x: screen.x + sample.clientX - event.clientX,
+            y: screen.y + sample.clientY - event.clientY,
+          });
+          appendPenPoint(gesture.points, position);
+        }
+        appendPenPoint(gesture.points, point);
+        setDrawingPen(gesture.points.slice());
+        break;
+      }
+      case 'arrow':
+        setDrawingArrow([gesture.start.x, gesture.start.y, point.x, point.y]);
+        break;
+      case 'shape':
+        setDrawingShape({ ...gesture.start, w: dx, h: dy, type: gesture.tool });
+        break;
+    }
+  }
+
+  function appendPenPoint(points: number[], point: Point) {
+    const lastX = points[points.length - 2];
+    const lastY = points[points.length - 1];
+    if (points.length < 200000 && (point.x !== lastX || point.y !== lastY))
+      points.push(point.x, point.y);
+  }
+
+  function clearPreview() {
+    setSelectionRect(null);
+    setDrawingPen(null);
+    setDrawingArrow(null);
+    setDrawingShape(null);
+  }
+
+  function cancelGesture() {
+    const gesture = gestureRef.current;
+    gestureRef.current = null;
+    previousTap.current = null;
+    if (gesture?.kind === 'move' && gesture.drag) previewDrag(gesture.drag, new Map());
+    transformerRef.current?.stopTransform();
+    clearPreview();
+  }
+
+  function tapObject(id: string, event: CanvasPointer, screen: Point) {
+    const object = objectsMap.get(id);
+    if (!object) return;
+    const previous = previousTap.current;
+    if (
+      !event.shiftKey &&
+      !object.isLocked &&
+      object.type !== 'arrow' &&
+      object.type !== 'pen' &&
+      previous?.id === id &&
+      previous.type === event.pointerType &&
+      event.timeStamp - previous.time < 450 &&
+      Math.hypot(previous.point.x - screen.x, previous.point.y - screen.y) < 24
+    ) {
+      previousTap.current = null;
+      // #ENG Focus the editor within the tap so mobile browsers can open the software keyboard.
+      // #RU Поле получает фокус в обработчике касания, чтобы браузер мог открыть экранную клавиатуру.
+      flushSync(() => {
+        select([id]);
+        setEditingId(id);
+      });
+      return;
+    }
+    previousTap.current = event.shiftKey
+      ? null
+      : { id, type: event.pointerType, time: event.timeStamp, point: screen };
+    const ids = useCanvasStore.getState().selectedIds;
+    select(
+      event.shiftKey ? (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]) : [id],
+    );
+  }
+
+  function completeGesture(event: CanvasPointer, screen: Point) {
+    const gesture = gestureRef.current;
+    if (!gesture) return;
+    gestureRef.current = null;
+    clearPreview();
+
+    const { start } = gesture;
+    const point = canvasPoint(screen);
+    const distance = movement(gesture, screen);
+    const state = useCanvasStore.getState();
+
+    if (gesture.kind === 'pan') {
+      const moved = gesture.moved || distance >= DRAG_THRESHOLD;
+      if (moved) {
+        state.setStagePos({
+          x: gesture.origin.x + screen.x - gesture.screenStart.x,
+          y: gesture.origin.y + screen.y - gesture.screenStart.y,
+        });
+      } else if (!readOnly && gesture.contextMenu) {
+        const target = targetObject(stageRef.current?.getIntersection(screen) ?? null);
+        if (!target) select([]);
+        else if (!state.selectedIds.includes(target.id)) select([target.id]);
+        setContextMenu({ x: event.clientX, y: event.clientY });
+      } else if (!readOnly) {
+        select([]);
+      }
       return;
     }
 
-    if (tool === 'pen' && drawingPen) {
-      if (drawingPen.length > 4) {
-        const newObj: CanvasObject = {
-          id: generateUUID(),
+    if (readOnly) return;
+    if (gesture.kind === 'select') {
+      if (distance < DRAG_THRESHOLD) return;
+      const region = boundsBetween(start, point);
+      select(
+        objects
+          .filter(
+            (object) =>
+              !(
+                object.x > region.x + region.w ||
+                object.x + object.width < region.x ||
+                object.y > region.y + region.h ||
+                object.y + object.height < region.y
+              ),
+          )
+          .map((object) => object.id),
+      );
+      return;
+    }
+
+    if (gesture.kind === 'move') {
+      if (gesture.drag) {
+        gesture.drag.delta = { x: point.x - start.x, y: point.y - start.y };
+        commitDrag(gesture.drag);
+      } else if (distance < DRAG_THRESHOLD) {
+        tapObject(gesture.id, event, screen);
+      }
+      return;
+    }
+
+    let shape: Omit<CanvasObject, 'id' | 'zIndex'>;
+    switch (gesture.kind) {
+      case 'note':
+        if (gesture.moved || distance >= DRAG_THRESHOLD) return;
+        shape = {
+          ...start,
+          type: gesture.tool,
+          width: gesture.tool === 'sticky' ? 150 : 200,
+          height: gesture.tool === 'sticky' ? 150 : 50,
+          text: gesture.tool === 'sticky' ? 'Заметка' : 'Текст',
+          color: gesture.tool === 'sticky' ? state.stickyColor : 'transparent',
+        };
+        break;
+      case 'shape': {
+        const region = boundsBetween(start, point);
+        const isDrag = distance > 10;
+        shape = {
+          x: isDrag ? region.x : start.x,
+          y: isDrag ? region.y : start.y,
+          type: gesture.tool,
+          width: isDrag ? region.w : gesture.tool === 'frame' ? 600 : 120,
+          height: isDrag ? region.h : gesture.tool === 'frame' ? 400 : 120,
+          color: gesture.tool === 'frame' ? '#ffffff' : state.shapeColor,
+          ...(gesture.tool === 'frame' && { text: 'Фрейм' }),
+        };
+        break;
+      }
+      case 'pen':
+        appendPenPoint(gesture.points, point);
+        if (gesture.points.length < 4) return;
+        shape = {
+          ...start,
           type: 'pen',
-          x: drawingPen[0],
-          y: drawingPen[1],
           width: 0,
           height: 0,
-          color: penColor,
-          strokeWidth: penWidth,
-          opacity: penOpacity,
-          zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
-          points: drawingPen.map((val, i) =>
-            i % 2 === 0 ? val - drawingPen![0] : val - drawingPen![1],
-          ),
+          color: state.penColor,
+          strokeWidth: state.penWidth,
+          opacity: state.penOpacity,
+          points: gesture.points.map((value, index) => value - (index % 2 ? start.y : start.x)),
         };
-        objectsMap.set(newObj.id, newObj);
-      }
-      setDrawingPen(null);
-      return;
-    }
-
-    if (tool === 'arrow' && drawingArrow) {
-      if (
-        Math.abs(drawingArrow[2] - drawingArrow[0]) > 10 ||
-        Math.abs(drawingArrow[3] - drawingArrow[1]) > 10
-      ) {
-        const endObjectId = targetObjectId(e.target);
-        const newObj: CanvasObject = {
-          id: generateUUID(),
+        break;
+      case 'arrow': {
+        if (distance <= 10) return;
+        const endId = bindingAt(screen);
+        shape = {
+          ...start,
           type: 'arrow',
-          x: drawingArrow[0],
-          y: drawingArrow[1],
           width: 0,
           height: 0,
           color: '#3b82f6',
-          zIndex: objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) + 1 : 0,
-          points: [0, 0, drawingArrow[2] - drawingArrow[0], drawingArrow[3] - drawingArrow[1]],
-          ...(arrowStartId.current && { startObjectId: arrowStartId.current }),
-          ...(endObjectId && endObjectId !== arrowStartId.current && { endObjectId }),
+          points: [0, 0, point.x - start.x, point.y - start.y],
+          ...(gesture.startId &&
+            objectsMap.has(gesture.startId) && { startObjectId: gesture.startId }),
+          ...(endId && endId !== gesture.startId && { endObjectId: endId }),
         };
-        objectsMap.set(newObj.id, newObj);
+        break;
       }
-      setDrawingArrow(null);
     }
-  };
 
-  const handleObjectClick = (id: string, e: any) => {
-    if (readOnly) return;
-    if (tool !== 'select') return;
-    e.cancelBubble = true;
-    if (e.evt.shiftKey) {
-      if (selectedIds.includes(id)) select(selectedIds.filter((i) => i !== id));
-      else select([...selectedIds, id]);
+    const id = generateUUID();
+    let zIndex = -1;
+    for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex);
+    undoManager.stopCapturing();
+    objectsMap.set(id, { ...shape, id, zIndex: zIndex + 1 });
+    undoManager.stopCapturing();
+  }
+
+  const pointerHandlers = useCanvasPointers({
+    begin: beginGesture,
+    move: moveGesture,
+    end: completeGesture,
+    cancel: cancelGesture,
+    hover: publishCursor,
+    leave: clearCursor,
+  });
+
+  function previewDrag(gesture: DragGesture, updates: Map<string, CanvasObject>) {
+    const layer = objectLayerRef.current;
+    if (!layer) return;
+    const previewObjects = { get: (id: string) => updates.get(id) ?? objectsMap.get(id) };
+    for (const node of layer.getChildren()) {
+      const object = previewObjects.get(node.id());
+      if (!object) continue;
+      const isMoving = gesture.movingIds.has(object.id);
+      if (isMoving) node.position({ x: object.x, y: object.y });
+      if (
+        object.type === 'arrow' &&
+        (isMoving ||
+          (object.startObjectId && gesture.movingIds.has(object.startObjectId)) ||
+          (object.endObjectId && gesture.movingIds.has(object.endObjectId)))
+      ) {
+        (node as ArrowNode).points(connectorPoints(object, previewObjects));
+      }
+    }
+  }
+
+  function canMove(gesture: DragGesture) {
+    const anchor = objectsMap.get(gesture.anchorId);
+    return anchor && !anchor.isLocked && !readOnly && tool === 'select';
+  }
+
+  useLayoutEffect(() => {
+    const gesture = gestureRef.current;
+    if (gesture?.kind !== 'move' || !gesture.drag) return;
+    if (canMove(gesture.drag)) {
+      previewDrag(gesture.drag, moveObjects(gesture.drag, objectsMap, gesture.drag.delta));
     } else {
-      select([id]);
+      cancelGesture();
     }
-  };
+  }, [objects, readOnly, tool]);
 
-  const handleObjectDblClick = (id: string, e: any) => {
-    if (readOnly) return;
-    if (tool !== 'select') return;
-    e.cancelBubble = true;
-    const obj = objectsMap.get(id);
-    if (obj?.isLocked) return;
-    select([id]);
-    setEditingId(id);
-  };
+  useLayoutEffect(() => {
+    cancelGesture();
+  }, [tool, readOnly]);
 
-  const handleDragEnd = (id: string, e: any) => {
-    const obj = objectsMap.get(id);
-    if (!obj || obj.isLocked) return;
-    if (obj.type === 'frame' && movingFrame.current?.id === id) {
-      const frame = movingFrame.current;
-      const dx = e.target.x() - frame.x;
-      const dy = e.target.y() - frame.y;
-      ydoc.transact(() => {
-        objectsMap.set(id, { ...obj, x: e.target.x(), y: e.target.y() });
-        frame.contents.forEach((original) => {
-          const current = objectsMap.get(original.id);
-          if (current && !current.isLocked)
-            objectsMap.set(current.id, { ...current, x: original.x + dx, y: original.y + dy });
-        });
-      });
-      movingFrame.current = null;
-      undoManager.stopCapturing();
+  function commitDrag(gesture: DragGesture) {
+    if (!canMove(gesture)) {
+      previewDrag(gesture, new Map());
       return;
     }
-    if (obj.type === 'arrow') {
-      const { startObjectId, endObjectId, ...detached } = obj;
-      objectsMap.set(id, {
-        ...detached,
-        x: e.target.x(),
-        y: e.target.y(),
-        points: e.target.points(),
-      });
-    } else {
-      objectsMap.set(id, { ...obj, x: e.target.x(), y: e.target.y() });
-    }
-  };
+    const updates = moveObjects(gesture, objectsMap, gesture.delta);
+    previewDrag(gesture, updates);
+    if (!updates.size) return;
+    // #ENG One completed gesture is one history entry and one shared update.
+    // #RU Завершённое перемещение создаёт одну запись истории и одно общее обновление.
+    undoManager.stopCapturing();
+    ydoc.transact(() => updates.forEach((object, id) => objectsMap.set(id, object)));
+    undoManager.stopCapturing();
+  }
 
-  const handleTransformEnd = (id: string, e: any) => {
+  const handleTransformEnd = (id: string, e: KonvaEventObject<Event>) => {
     const node = e.target;
     const obj = objectsMap.get(id);
-    if (!obj || obj.isLocked) return;
+    if (!obj) return;
 
     const scaleX = node.scaleX();
     const scaleY = node.scaleY();
     node.scaleX(1);
     node.scaleY(1);
 
+    if (!e.evt || readOnly || obj.isLocked) {
+      node.position({ x: obj.x, y: obj.y });
+      node.rotation(obj.rotation || 0);
+      return;
+    }
+
+    undoManager.stopCapturing();
     objectsMap.set(id, {
       ...obj,
       x: node.x(),
@@ -504,56 +645,38 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       width: Math.max(20, obj.width * scaleX),
       height: Math.max(20, obj.height * scaleY),
     });
+    undoManager.stopCapturing();
   };
 
-  const handleWheel = (e: any) => {
+  const handleWheel = (e: KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
-    const stage = stageRef.current;
-    if (!stage) return;
-    const scaleBy = 1.05;
-    const oldScale = stage.scaleX();
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return;
-    const mousePointTo = {
-      x: (pointer.x - stage.x()) / oldScale,
-      y: (pointer.y - stage.y()) / oldScale,
-    };
-    const newScale = Math.min(
-      MAX_SCALE,
-      Math.max(MIN_SCALE, e.evt.deltaY > 0 ? oldScale / scaleBy : oldScale * scaleBy),
-    );
-    setScale(newScale);
-    setStagePos({
-      x: pointer.x - mousePointTo.x * newScale,
-      y: pointer.y - mousePointTo.y * newScale,
-    });
+    if (gestureRef.current || transformerRef.current?.isTransforming()) return;
+    const point = stageRef.current?.getPointerPosition();
+    if (!point) return;
+    const { scale, stagePos } = useCanvasStore.getState();
+    const factor = e.evt.deltaY > 0 ? 1 / 1.05 : 1.05;
+    useCanvasStore.setState(zoomAt(scale, stagePos, point, point, scale * factor));
   };
 
   return (
-    <Stage
-      ref={stageRef}
-      width={viewport.width}
-      height={viewport.height}
-      scaleX={scale}
-      scaleY={scale}
-      x={stagePos.x}
-      y={stagePos.y}
-      onWheel={handleWheel}
-      onMouseDown={handleStageMouseDown}
-      onMouseUp={handleStageMouseUp}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      onContextMenu={(e) => e.evt.preventDefault()}
-      style={{ background: theme.canvas, cursor: tool === 'select' ? 'default' : 'crosshair' }}
-    >
-      <BackgroundGrid width={viewport.width} height={viewport.height} />
+    <div {...pointerHandlers} style={{ touchAction: 'none' }}>
+      <Stage
+        ref={stageRef}
+        width={viewport.width}
+        height={viewport.height}
+        scaleX={scale}
+        scaleY={scale}
+        x={stagePos.x}
+        y={stagePos.y}
+        onWheel={handleWheel}
+        onContextMenu={(e) => e.evt.preventDefault()}
+        style={{ background: theme.canvas, cursor: tool === 'select' ? 'default' : 'crosshair' }}
+      >
+        <BackgroundGrid width={viewport.width} height={viewport.height} />
 
-      <Layer>
-        {[...objects]
-          .sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame'))
-          .map((obj) => {
+        <Layer ref={objectLayerRef}>
+          {renderOrder.map((obj) => {
             const isSelected = selectedIds.includes(obj.id);
-            const isDraggable = !readOnly && tool === 'select' && !obj.isLocked;
 
             if (obj.type === 'arrow') {
               return (
@@ -568,9 +691,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                   strokeWidth={3}
                   pointerLength={10}
                   pointerWidth={10}
-                  onClick={(e) => handleObjectClick(obj.id, e)}
-                  draggable={isDraggable}
-                  onDragEnd={(e) => handleDragEnd(obj.id, e)}
                 />
               );
             }
@@ -589,9 +709,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                   lineCap="round"
                   lineJoin="round"
                   tension={0.5}
-                  onClick={(e) => handleObjectClick(obj.id, e)}
-                  draggable={isDraggable}
-                  onDragEnd={(e) => handleDragEnd(obj.id, e)}
                 />
               );
             }
@@ -603,31 +720,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                 x={obj.x}
                 y={obj.y}
                 rotation={obj.rotation}
-                draggable={isDraggable}
-                onDragStart={() => {
-                  if (obj.type !== 'frame') return;
-                  undoManager.stopCapturing();
-                  movingFrame.current = {
-                    id: obj.id,
-                    x: obj.x,
-                    y: obj.y,
-                    contents: frameContents(obj, objects),
-                  };
-                }}
-                onDragMove={(event) => {
-                  const frame = movingFrame.current;
-                  if (!frame || frame.id !== obj.id) return;
-                  frame.contents.forEach((child) => {
-                    const node = stageRef.current?.findOne('#' + child.id);
-                    node?.position({
-                      x: child.x + event.target.x() - frame.x,
-                      y: child.y + event.target.y() - frame.y,
-                    });
-                  });
-                }}
-                onDragEnd={(e) => handleDragEnd(obj.id, e)}
-                onClick={(e) => handleObjectClick(obj.id, e)}
-                onDblClick={(e) => handleObjectDblClick(obj.id, e)}
                 onTransformEnd={(e) => handleTransformEnd(obj.id, e)}
               >
                 {obj.type === 'frame' && (
@@ -759,68 +851,71 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             );
           })}
 
-        {drawingShape && (
-          <Rect
-            x={Math.min(drawingShape.x, drawingShape.x + drawingShape.w)}
-            y={Math.min(drawingShape.y, drawingShape.y + drawingShape.h)}
-            width={Math.abs(drawingShape.w)}
-            height={Math.abs(drawingShape.h)}
-            fill={shapeColor}
-            opacity={0.5}
-            stroke={theme.canvasAccent}
-            strokeWidth={1 / scale}
-            cornerRadius={drawingShape.type === 'circle' ? 999 : 8}
-          />
-        )}
+          {drawingShape && (
+            <Rect
+              listening={false}
+              x={Math.min(drawingShape.x, drawingShape.x + drawingShape.w)}
+              y={Math.min(drawingShape.y, drawingShape.y + drawingShape.h)}
+              width={Math.abs(drawingShape.w)}
+              height={Math.abs(drawingShape.h)}
+              fill={shapeColor}
+              opacity={0.5}
+              stroke={theme.canvasAccent}
+              strokeWidth={1 / scale}
+              cornerRadius={drawingShape.type === 'circle' ? 999 : 8}
+            />
+          )}
 
-        {selectionRect && (
-          <Rect
-            x={selectionRect.x}
-            y={selectionRect.y}
-            width={selectionRect.w}
-            height={selectionRect.h}
-            fill="rgba(59, 130, 246, 0.1)"
-            stroke={theme.canvasAccent}
-            strokeWidth={1 / scale}
-            listening={false}
-          />
-        )}
+          {selectionRect && (
+            <Rect
+              x={selectionRect.x}
+              y={selectionRect.y}
+              width={selectionRect.w}
+              height={selectionRect.h}
+              fill="rgba(59, 130, 246, 0.1)"
+              stroke={theme.canvasAccent}
+              strokeWidth={1 / scale}
+              listening={false}
+            />
+          )}
 
-        {drawingArrow && (
-          <Arrow
-            listening={false}
-            points={drawingArrow}
-            stroke={theme.canvasAccent}
-            fill={theme.canvasAccent}
-            strokeWidth={3}
-            pointerLength={10}
-            pointerWidth={10}
-            dash={[5, 5]}
-          />
-        )}
-        {drawingPen && (
-          <Line
-            points={drawingPen}
-            stroke={penColor}
-            strokeWidth={penWidth}
-            opacity={penOpacity}
-            tension={0.5}
-            lineCap="round"
-            lineJoin="round"
-          />
-        )}
+          {drawingArrow && (
+            <Arrow
+              listening={false}
+              points={drawingArrow}
+              stroke={theme.canvasAccent}
+              fill={theme.canvasAccent}
+              strokeWidth={3}
+              pointerLength={10}
+              pointerWidth={10}
+              dash={[5, 5]}
+            />
+          )}
+          {drawingPen && (
+            <Line
+              listening={false}
+              points={drawingPen}
+              stroke={penColor}
+              strokeWidth={penWidth}
+              opacity={penOpacity}
+              tension={0.5}
+              lineCap="round"
+              lineJoin="round"
+            />
+          )}
 
-        <Transformer
-          ref={transformerRef}
-          boundBoxFunc={(oldBox, newBox) =>
-            newBox.width < 20 || newBox.height < 20 ? oldBox : newBox
-          }
-          rotateEnabled={objectsMap.get(selectedIds[0])?.type !== 'frame'}
-          borderStroke={theme.canvasAccent}
-          anchorStroke={theme.canvasAccent}
-          anchorFill="#ffffff"
-        />
-      </Layer>
-    </Stage>
+          <Transformer
+            ref={transformerRef}
+            boundBoxFunc={(oldBox, newBox) =>
+              newBox.width < 20 || newBox.height < 20 ? oldBox : newBox
+            }
+            rotateEnabled={objectsMap.get(selectedIds[0])?.type !== 'frame'}
+            borderStroke={theme.canvasAccent}
+            anchorStroke={theme.canvasAccent}
+            anchorFill="#ffffff"
+          />
+        </Layer>
+      </Stage>
+    </div>
   );
 }

@@ -36,4 +36,7 @@ jobs:
       - run: npm run test:database
         env:
           TEST_DATABASE_URL: postgres://amartu:integration-only@127.0.0.1:5432/amartu_test
-      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+        env:
+          TEST_DATABASE_URL: postgres://amartu:integration-only@127.0.0.1:5432/amartu_test

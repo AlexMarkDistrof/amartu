@@ -134,6 +134,7 @@ server.on('upgrade', async (request, socket, head) => {
 server.listen(port, host, () => {
   console.log(`Amartu sync server: ws://${host}:${server.address().port}`);
   console.log(`Health check: http://${host}:${server.address().port}/health`);
+  if (process.connected) process.send({ type: 'listening', port: server.address().port });
 });
 
 let shuttingDown = false;

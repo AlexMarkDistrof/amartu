@@ -44,6 +44,7 @@ if (isBuild) {
   const displayHost = host || (hosts && hosts[0]) || 'localhost';
 
   console.log(`🚀 Dev server: http://${displayHost}:${port}`);
+  if (process.connected) process.send({ type: 'listening', port });
   console.log('   Файлы пересобираются автоматически, но браузер нужно обновлять вручную (F5).');
   console.log('   Останови через Ctrl+C.');
   let stopping = false;

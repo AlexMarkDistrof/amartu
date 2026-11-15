@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { syncConfig } from '../lib/config';
 import { createBoardSnapshot, objectsMap, undoManager, ydoc } from '../lib/yjs';
 import { parseBoardFile } from '../lib/board-file.js';
 import { useCanvasStore } from '../stores/canvasStore';
+import { ModalDialog } from './ModalDialog';
 
 interface Snapshot {
   id: string;
@@ -11,6 +12,7 @@ interface Snapshot {
   created_at: string;
 }
 export function BoardHistory({ readOnly, onClose }: { readOnly: boolean; onClose: () => void }) {
+  const titleId = useId();
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,15 +67,17 @@ export function BoardHistory({ readOnly, onClose }: { readOnly: boolean; onClose
     }
   }
   return (
-    <div
-      className="theme-scope fixed inset-0 z-[110] flex items-center justify-center bg-black/30 p-5"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Снимки холста"
+    <ModalDialog
+      className="editor-dialog theme-scope m-auto w-[calc(100%-2.5rem)] max-w-xl rounded-2xl bg-transparent p-0 shadow-xl backdrop:bg-black/30"
+      labelledBy={titleId}
+      onClose={onClose}
+      busy={busy}
     >
       <section className="max-h-[80vh] w-full max-w-xl overflow-auto rounded-2xl bg-white p-6 shadow-xl">
         <header className="mb-5 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Снимки холста</h2>
+          <h2 id={titleId} className="text-lg font-semibold">
+            Снимки холста
+          </h2>
           <button disabled={busy} onClick={onClose} aria-label="Закрыть историю">
             ×
           </button>
@@ -127,6 +131,6 @@ export function BoardHistory({ readOnly, onClose }: { readOnly: boolean; onClose
         </ul>
         {!snapshots.length && <p className="text-sm text-gray-500">Снимков пока нет.</p>}
       </section>
-    </div>
+    </ModalDialog>
   );
 }

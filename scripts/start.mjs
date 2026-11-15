@@ -65,18 +65,25 @@ async function ensureDocker() {
   throw new Error('Docker ещё не готов. Откройте Docker Desktop и повторите запуск.');
 }
 
-async function assertFree(port) {
+async function assertFree({ host, port }) {
   await new Promise((resolve, reject) => {
     const probe = net.createServer();
-    probe.once('error', () =>
+    probe.once('error', (error) =>
       reject(
         new Error(
-          `Порт ${port} занят. Остановите прежний экземпляр Amartu или измените порт в .env.`,
+          error.code === 'EADDRINUSE'
+            ? `Порт ${port} занят (${host}). Остановите прежний экземпляр Amartu или измените порт в .env.`
+            : `Не удалось проверить ${host}:${port}: ${error.message}`,
         ),
       ),
     );
-    probe.listen(Number(port), () => probe.close(resolve));
+    probe.listen({ port, host }, () => probe.close(resolve));
   });
+}
+
+function httpOrigin({ host, port }) {
+  const address = { '0.0.0.0': '127.0.0.1', '::': '::1' }[host] || host;
+  return `http://${net.isIPv6(address) ? `[${address}]` : address}:${port}`;
 }
 
 async function waitHttp(url) {
@@ -91,6 +98,7 @@ async function waitHttp(url) {
 }
 
 function stop() {
+  if (stopping) return;
   stopping = true;
   // #ENG IPC gives Windows children time to flush writes before a forced fallback.
   // #RU IPC позволяет дочерним процессам Windows завершить запись перед принудительным резервным завершением.
@@ -125,10 +133,27 @@ try {
       AMARTU_API_URL: 'http://localhost:4008',
     });
   if (!env.DATABASE_URL) throw new Error('В .env требуется DATABASE_URL для запуска с аккаунтами.');
-  const webPort = Number(env.AMARTU_WEB_PORT || 3000);
-  const apiPort = Number(env.AMARTU_API_PORT || 4000);
-  const wsPort = Number(env.AMARTU_WS_PORT || 1234);
-  await Promise.all([webPort, apiPort, wsPort].map(assertFree));
+  const services = [
+    {
+      entry: 'server/api-server.mjs',
+      host: env.AMARTU_API_HOST || '127.0.0.1',
+      port: Number(env.AMARTU_API_PORT || 4000),
+      healthPath: '/ready',
+    },
+    {
+      entry: 'server/sync-server.mjs',
+      host: env.AMARTU_WS_HOST || 'localhost',
+      port: Number(env.AMARTU_WS_PORT || env.PORT || 1234),
+      healthPath: '/health',
+    },
+    {
+      entry: 'dev.mjs',
+      host: env.AMARTU_WEB_HOST || '127.0.0.1',
+      port: Number(env.AMARTU_WEB_PORT || 3000),
+      healthPath: '/?dashboard=1',
+    },
+  ];
+  await Promise.all(services.map(assertFree));
   const requiredFiles = [
     'node_modules/typescript/bin/tsc',
     'node_modules/esbuild/package.json',
@@ -147,30 +172,41 @@ try {
   }
   await run(process.execPath, ['server/migrate.mjs']);
   await npm('run build');
-  for (const entry of ['server/api-server.mjs', 'server/sync-server.mjs', 'dev.mjs']) {
-    const child = launch(process.execPath, [entry], {
-      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
-    });
-    children.push(child);
-    child.once('error', (error) => {
-      console.error(error.message);
-      stop();
-      process.exitCode = 1;
-    });
-    child.once('exit', (code) => {
-      if (!stopping) {
-        console.error(`${entry} остановлен (${code}).`);
-        stop();
-        process.exitCode = 1;
-      }
-    });
-  }
-  await Promise.all([
-    waitHttp(`http://localhost:${apiPort}/ready`),
-    waitHttp(`http://localhost:${wsPort}/health`),
-    waitHttp(`http://localhost:${webPort}/?dashboard=1`),
-  ]);
-  const url = `http://localhost:${webPort}/`;
+  await Promise.all(
+    services.map(async (service) => {
+      const child = launch(process.execPath, [service.entry], {
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      });
+      children.push(child);
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error(`${service.entry} не подтвердил запуск.`)),
+          30000,
+        );
+        const fail = (error) => {
+          clearTimeout(timeout);
+          reject(error);
+          if (stopping) return;
+          console.error(error.message);
+          stop();
+          process.exitCode = 1;
+        };
+        child.once('error', fail);
+        child.once('exit', (code, signal) => {
+          fail(new Error(`${service.entry} остановлен (${code ?? signal}).`));
+        });
+        child.on('message', (message) => {
+          if (message?.type !== 'listening') return;
+          clearTimeout(timeout);
+          resolve();
+        });
+      });
+      await waitHttp(`${httpOrigin(service)}${service.healthPath}`);
+    }),
+  );
+  if (stopping || children.some((child) => child.exitCode !== null || child.signalCode !== null))
+    throw new Error('Один из процессов Amartu остановился.');
+  const url = new URL('/', env.AMARTU_WEB_ORIGIN || `http://localhost:${services[2].port}`).href;
   console.log(
     `\nAmartu готова: ${url}\nДля остановки нажмите Ctrl+C. PostgreSQL останется запущенной.`,
   );

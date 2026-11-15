@@ -14,8 +14,8 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
 
   useEffect(() => {
     const handleClick = () => onClose();
-    window.addEventListener('click', handleClick);
-    return () => window.removeEventListener('click', handleClick);
+    window.addEventListener('pointerdown', handleClick);
+    return () => window.removeEventListener('pointerdown', handleClick);
   }, [onClose]);
 
   const handleDelete = () => {
@@ -44,7 +44,7 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
     <div
       className="absolute z-[90] bg-white rounded-lg shadow-xl border border-gray-200 py-1 w-48 text-sm animate-in fade-in zoom-in duration-150"
       style={{ top: y, left: x }}
-      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
     >
       {selectedIds.length > 0 ? (
         <>

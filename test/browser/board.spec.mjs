@@ -1,0 +1,398 @@
+import { expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { test } from './fixture.mjs';
+
+async function register(page, app, email, name) {
+  await page.addInitScript((config) => (window.__AMARTU_CONFIG__ = config), app.config);
+  await page.goto(`${app.origin}/?dashboard=1&auth=register`);
+  await page.getByLabel('Как к вам обращаться').fill(name);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Пароль', { exact: true }).fill('test-browser-password');
+  const workspaces = page.waitForResponse(
+    (response) => response.url().endsWith('/api/workspaces') && response.ok(),
+  );
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click();
+  await workspaces;
+  await expect(page.getByRole('button', { name: /Мои доски/ })).toBeVisible();
+}
+
+async function createBoard(page, suffix, title) {
+  await page.getByLabel('Название пространства').fill('Тестовое пространство');
+  await page.getByLabel('Адрес пространства').fill(`browser-${suffix}`);
+  await page.getByRole('button', { name: 'Создать пространство' }).click();
+  await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
+  await page.getByLabel('Название новой доски').fill(title);
+  await page.getByRole('button', { name: 'Создать доску', exact: true }).click();
+  await expect(page.getByTitle(title, { exact: true })).toBeVisible();
+  await expectSaved(page);
+}
+
+function expectSaved(page) {
+  return expect(page.getByRole('status').getByText('Сохранено на сервере')).toBeVisible();
+}
+
+async function exportObjects(page) {
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Экспорт доски в JSON' }).click();
+  const path = await (await pending).path();
+  const { objects } = JSON.parse(await readFile(path, 'utf8'));
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  return objects;
+}
+
+async function editText(page, x, y, text) {
+  await page.mouse.dblclick(x, y);
+  const editor = page.getByRole('textbox');
+  await editor.fill(text);
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+}
+
+test('create, format, undo, redo and reconnect a shared board', async ({ page, browser, app }) => {
+  const suffix = randomUUID();
+  const title = 'Совместная доска';
+  await register(page, app, `owner-${suffix}@example.test`, 'Автор');
+  const colleagueContext = await browser.newContext();
+  try {
+    const colleague = await colleagueContext.newPage();
+    const email = `editor-${suffix}@example.test`;
+    await register(colleague, app, email, 'Коллега');
+    await createBoard(page, suffix, title);
+    const boardUrl = page.url();
+    await page.getByRole('link', { name: 'Выйти из доски к списку досок' }).click();
+    await page.getByRole('button', { name: 'Участники', exact: true }).click();
+    await page.getByLabel('Email участника').fill(email);
+    await page.getByRole('button', { name: 'Сохранить роль' }).click();
+    await expect(page.getByText(`Коллега · ${email}`, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /Мои доски/ }).click();
+    await page.getByRole('link', { name: new RegExp(title) }).click();
+    await expectSaved(page);
+
+    let online = true;
+    let socket;
+    await colleague.routeWebSocket(`${app.config.websocketUrl}/**`, (route) => {
+      if (!online) return route.close({ code: 1011 });
+      socket = route;
+      route.connectToServer();
+    });
+    await colleague.goto(boardUrl);
+    await expectSaved(colleague);
+
+    await page.getByRole('button', { name: 'Стикер', exact: true }).click();
+    await page.mouse.click(350, 350);
+    await page.getByRole('button', { name: 'Выделение', exact: true }).click();
+    await editText(page, 375, 380, 'План команды');
+    await expect.poll(async () => (await exportObjects(colleague))[0]?.text).toBe('План команды');
+
+    await page.getByRole('button', { name: 'По правому краю' }).click();
+    await expect.poll(async () => (await exportObjects(colleague))[0]?.align).toBe('right');
+    await page.getByTitle('Отменить (Ctrl+Z)').click();
+    await expect(page.getByRole('button', { name: 'По центру' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByTitle('Повторить (Ctrl+Shift+Z)').click();
+    await expect.poll(async () => (await exportObjects(colleague))[0]?.align).toBe('right');
+
+    online = false;
+    await socket.close({ code: 1011 });
+    await expect(
+      colleague.getByText('Нет подключения — изменения остаются локально'),
+    ).toBeVisible();
+    await editText(colleague, 375, 380, 'Правка без связи');
+    expect((await exportObjects(colleague))[0].text).toBe('Правка без связи');
+    expect((await exportObjects(page))[0].text).toBe('План команды');
+    online = true;
+    await expectSaved(colleague);
+    await expect.poll(async () => (await exportObjects(page))[0]?.text).toBe('Правка без связи');
+    await page.reload();
+    await expectSaved(page);
+    expect((await exportObjects(page))[0]).toMatchObject({
+      text: 'Правка без связи',
+      align: 'right',
+    });
+  } finally {
+    await colleagueContext.close();
+  }
+});
+
+test('drag a selection with a frame and connector, then undo and redo it as one step', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска для переноса');
+  const fixture = [
+    { id: 'frame', type: 'frame', x: 260, y: 230, width: 380, height: 320, text: 'Фрейм' },
+    { id: 'child', type: 'sticky', x: 300, y: 310, width: 120, height: 100, text: 'Внутри' },
+    { id: 'other', type: 'sticky', x: 690, y: 310, width: 120, height: 100, text: 'Снаружи' },
+    { id: 'locked', type: 'rect', x: 450, y: 410, width: 90, height: 70, isLocked: true },
+    {
+      id: 'arrow',
+      type: 'arrow',
+      x: 420,
+      y: 360,
+      width: 0,
+      height: 0,
+      points: [0, 0, 270, 0],
+      startObjectId: 'child',
+      endObjectId: 'other',
+    },
+  ].map((object, zIndex) => ({ ...object, color: '#d4e5f2', zIndex }));
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'selection.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects: fixture })),
+  });
+  await expect(page.getByRole('status').getByText(/Добавлено объектов/)).toBeVisible();
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  const original = await exportObjects(page);
+  const expected = original.map((object) =>
+    object.isLocked ? object : { ...object, x: object.x + 100, y: object.y + 80 },
+  );
+
+  // Marquee selection followed by dragging one of the selected objects.
+  await page.mouse.move(220, 200);
+  await page.mouse.down();
+  await page.mouse.move(830, 565, { steps: 8 });
+  await page.mouse.up();
+  await page.mouse.move(327, 335);
+  await page.mouse.down();
+  await page.mouse.move(427, 415, { steps: 8 });
+  await page.mouse.up();
+  expect(await exportObjects(page)).toEqual(expected);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual(original);
+  await page.getByTitle('Повторить (Ctrl+Shift+Z)').click();
+  expect(await exportObjects(page)).toEqual(expected);
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  expect(await exportObjects(page)).toEqual(expected);
+});
+
+test('board dialogs contain keyboard focus and return it on Escape', async ({ page, app }) => {
+  await page.setViewportSize({ width: 580, height: 640 });
+  const suffix = randomUUID();
+  await register(page, app, `owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска для клавиатуры');
+  for (const theme of ['graphite', 'pearl']) {
+    await page.evaluate((theme) => localStorage.setItem('amartu-theme', theme), theme);
+    await page.reload();
+    await expectSaved(page);
+    for (const [trigger, title] of [
+      ['История', 'Снимки холста'],
+      ['Шаблоны', 'Библиотека шаблонов'],
+      ['Оформление', 'Ваше настроение. Ваша Amartu.'],
+    ]) {
+      const button = page.getByRole('button', { name: trigger, exact: true });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog', { name: title });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator(':focus')).toHaveCount(1);
+      await page.keyboard.press('Tab');
+      await expect(dialog.locator(':focus')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(button).toBeFocused();
+    }
+  }
+});
+
+async function touchInput(page) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  return (type, ...points) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: points.map(([id, x, y]) => ({ id, x, y })),
+    });
+}
+
+test.describe('touch canvas', () => {
+  test.use({ hasTouch: true, viewport: { width: 820, height: 760 } });
+
+  test('touch taps, edits and moves objects, pans and zooms without drawing during a pinch', async ({
+    page,
+    app,
+  }) => {
+    const suffix = randomUUID();
+    await register(page, app, `touch-${suffix}@example.test`, 'Сенсорный экран');
+    await createBoard(page, suffix, 'Сенсорная доска');
+    const touch = await touchInput(page);
+    async function tap(x, y) {
+      await touch('touchStart', [0, x, y]);
+      await touch('touchEnd');
+    }
+    const tool = (name) => page.getByRole('button', { name, exact: true });
+    const zoom = page.getByTitle('Сбросить масштаб', { exact: true });
+    await tool('Стикер').tap();
+    await tap(340, 320);
+    await tap(560, 320);
+    await tool('Выделение').tap();
+    await tap(370, 350);
+    await tap(370, 350);
+    const editor = page.getByRole('textbox');
+    await expect(editor).toBeFocused();
+    await editor.fill('Правка касанием');
+    await editor.press('Enter');
+    await touch('touchStart', [0, 370, 350]);
+    await touch('touchMove', [0, 420, 390]);
+    await touch('touchEnd');
+    expect((await exportObjects(page))[0]).toMatchObject({
+      x: 390,
+      y: 360,
+      text: 'Правка касанием',
+    });
+
+    await touch('touchStart', [0, 220, 520]);
+    await touch('touchMove', [0, 265, 550]);
+    await touch('touchEnd');
+    await tap(470, 415);
+    await expect(page.getByRole('button', { name: 'По центру' })).toBeVisible();
+    await zoom.click();
+
+    for (const name of ['Стикер', 'Рисование']) {
+      await tool(name).tap();
+      await touch('touchStart', [0, 350, 515]);
+      await touch('touchMove', [0, 390, 525]);
+      await touch('touchStart', [0, 390, 525], [1, 590, 525]);
+      await touch('touchMove', [0, 330, 565], [1, 650, 565]);
+      await expect(zoom).toHaveText('160%');
+      await touch('touchEnd', [0, 330, 565]);
+      await touch('touchMove', [0, 305, 575]);
+      await touch('touchEnd');
+      expect(await exportObjects(page)).toHaveLength(2);
+      await zoom.click();
+    }
+
+    await tool('Стрелка').tap();
+    await touch('touchStart', [0, 460, 405]);
+    await touch('touchMove', [0, 620, 363]);
+    await touch('touchEnd');
+    const [first, second, arrow] = await exportObjects(page);
+    expect(arrow).toMatchObject({
+      type: 'arrow',
+      startObjectId: first.id,
+      endObjectId: second.id,
+    });
+
+    await tool('Выделение').tap();
+    await tap(600, 350);
+    await touch('touchStart', [0, 711, 471]);
+    await touch('touchMove', [0, 750, 510]);
+    await touch('touchEnd');
+    const resized = (await exportObjects(page)).find((object) => object.id === second.id);
+    expect(resized.width).toBeGreaterThan(second.width);
+    expect(resized.height).toBeGreaterThan(second.height);
+
+    const x = Math.round(resized.x + resized.width);
+    const y = Math.round(resized.y + resized.height);
+    await touch('touchStart', [0, x, y]);
+    await touch('touchMove', [0, x + 15, y + 15]);
+    await touch('touchStart', [0, x + 15, y + 15], [1, x - 150, y - 40]);
+    await touch('touchMove', [0, x + 29, y + 29], [1, x - 175, y - 50]);
+    await touch('touchEnd');
+    expect((await exportObjects(page)).find((object) => object.id === second.id)).toEqual(resized);
+  });
+});
+
+test('stylus draws one stroke and discards cancelled pointer gestures', async ({ page, app }) => {
+  const suffix = randomUUID();
+  await register(page, app, `pen-${suffix}@example.test`, 'Стилус');
+  await createBoard(page, suffix, 'Доска для стилуса');
+  const session = await page.context().newCDPSession(page);
+  const pen = (type, x, y, pressure = 0.5) =>
+    session.send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      pointerType: 'pen',
+      button: type === 'mouseMoved' ? 'none' : 'left',
+      buttons: type === 'mouseReleased' ? 0 : 1,
+      clickCount: 1,
+      force: pressure,
+    });
+  await page.getByRole('button', { name: 'Рисование', exact: true }).click();
+  await pen('mousePressed', 350, 370);
+  await pen('mouseMoved', 380, 390, 0.8);
+  await pen('mouseReleased', 440, 420, 0);
+  const [stroke] = await exportObjects(page);
+  expect(stroke).toMatchObject({ type: 'pen', x: 350, y: 370, points: [0, 0, 30, 20, 90, 50] });
+
+  const touch = await touchInput(page);
+  await touch('touchStart', [0, 530, 470]);
+  await touch('touchMove', [0, 580, 500]);
+  await touch('touchCancel');
+  expect(await exportObjects(page)).toEqual([stroke]);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual([]);
+
+  await page.keyboard.press('KeyN');
+  await pen('mousePressed', 350, 370);
+  await pen('mouseReleased', 350, 370, 0);
+  await page.keyboard.press('KeyV');
+  await pen('mousePressed', 380, 400);
+  await pen('mouseMoved', 420, 445);
+  await pen('mouseReleased', 440, 450, 0);
+  expect(await exportObjects(page)).toEqual([
+    expect.objectContaining({ type: 'sticky', x: 410, y: 420 }),
+  ]);
+});
+
+test('tool shortcuts select tools by physical key and respect text fields and dialogs', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `keys-${suffix}@example.test`, 'Клавиатура');
+  await createBoard(page, suffix, 'Горячие клавиши');
+  const tool = (name) => page.getByRole('button', { name, exact: true });
+
+  for (const [key, name] of [
+    ['N', 'Стикер'],
+    ['T', 'Текст'],
+    ['R', 'Фигуры'],
+    ['A', 'Стрелка'],
+    ['P', 'Рисование'],
+    ['F', 'Фрейм'],
+    ['V', 'Выделение'],
+  ]) {
+    await page.keyboard.press(`Key${key}`);
+    await expect(tool(name)).toHaveAttribute('aria-pressed', 'true');
+    await expect(tool(name)).toHaveAttribute('aria-keyshortcuts', key);
+  }
+  await page.evaluate(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'щ', code: 'KeyO' })),
+  );
+  await page.mouse.click(320, 330);
+  await page.keyboard.press('KeyG');
+  await page.mouse.click(510, 330);
+  await page.keyboard.press('KeyT');
+  await page.mouse.click(720, 330);
+  await page.keyboard.press('KeyV');
+  await page.mouse.dblclick(740, 350);
+  const editor = page.getByRole('textbox');
+  await expect(editor).toBeFocused();
+  await editor.fill('Текст');
+  await page.keyboard.press('KeyP');
+  await expect(editor).toHaveValue('Текстp');
+  await expect(tool('Выделение')).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.click(930, 500);
+  await expect(editor).toHaveCount(0);
+
+  await page.keyboard.press('Control+KeyP');
+  await expect(tool('Выделение')).toHaveAttribute('aria-pressed', 'true');
+  await tool('Шаблоны').click();
+  await page.keyboard.press('KeyN');
+  await page.keyboard.press('Escape');
+  await expect(tool('Выделение')).toHaveAttribute('aria-pressed', 'true');
+  expect(await exportObjects(page)).toEqual([
+    expect.objectContaining({ type: 'circle' }),
+    expect.objectContaining({ type: 'triangle' }),
+    expect.objectContaining({ type: 'text', text: 'Текстp' }),
+  ]);
+});

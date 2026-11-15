@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useCanvasStore, ToolType } from '../stores/canvasStore';
 import { undoManager } from '../lib/yjs';
+import { ignoresBoardShortcut, toolShortcuts } from '../lib/board-keyboard';
 import { Frame } from 'lucide-react';
 
 const COLORS = [
@@ -34,6 +35,16 @@ const PEN_COLORS = [
   '#a855f7',
   '#ec4899',
 ];
+
+function toolLabels(label: string, tool: keyof typeof toolShortcuts, pressed: boolean) {
+  const key = toolShortcuts[tool];
+  return {
+    title: `${label} (${key})`,
+    'aria-label': label,
+    'aria-keyshortcuts': key,
+    'aria-pressed': pressed,
+  };
+}
 
 const PEN_WIDTHS = [
   { label: 'Тонкая', width: 2 },
@@ -202,13 +213,38 @@ export function Toolbar() {
   const toolbarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handlePointerDownOutside = (e: PointerEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setActiveFlyout(null);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
+  }, []);
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      const state = useCanvasStore.getState();
+      if (
+        state.editingId ||
+        ignoresBoardShortcut(event) ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
+      const shortcut = (Object.keys(toolShortcuts) as (keyof typeof toolShortcuts)[]).find(
+        (id) => event.code === `Key${toolShortcuts[id]}`,
+      );
+      if (!shortcut) return;
+      event.preventDefault();
+      setActiveFlyout(null);
+      if (state.tool !== shortcut) state.setTool(shortcut);
+    }
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
   const handleToolClick = (id: ToolType, hasFlyout: boolean) => {
@@ -229,7 +265,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('select', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'select' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Выделение"
+          {...toolLabels('Выделение', 'select', tool === 'select')}
         >
           {Icons.select}
         </button>
@@ -237,7 +273,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('sticky', true)}
           className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'sticky' || activeFlyout === 'sticky' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Стикер"
+          {...toolLabels('Стикер', 'sticky', tool === 'sticky')}
         >
           {Icons.sticky}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -246,7 +282,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('rect', true)}
           className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${['rect', 'circle', 'triangle'].includes(tool) || activeFlyout === 'rect' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Фигуры"
+          {...toolLabels('Фигуры', 'rect', ['rect', 'circle', 'triangle'].includes(tool))}
         >
           {Icons.shape}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -255,7 +291,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('pen', true)}
           className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'pen' || activeFlyout === 'pen' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Рисование"
+          {...toolLabels('Рисование', 'pen', tool === 'pen')}
         >
           {Icons.pen}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -263,7 +299,7 @@ export function Toolbar() {
 
         <button
           onClick={() => handleToolClick('frame', false)}
-          title="Фрейм"
+          {...toolLabels('Фрейм', 'frame', tool === 'frame')}
           className={`flex h-12 w-12 items-center justify-center rounded-xl ${tool === 'frame' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
         >
           <Frame size={22} />
@@ -272,7 +308,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('text', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'text' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Текст"
+          {...toolLabels('Текст', 'text', tool === 'text')}
         >
           {Icons.text}
         </button>
@@ -280,7 +316,7 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('arrow', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'arrow' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          title="Стрелка"
+          {...toolLabels('Стрелка', 'arrow', tool === 'arrow')}
         >
           {Icons.arrow}
         </button>
@@ -320,6 +356,8 @@ export function Toolbar() {
             {COLORS.map((c) => (
               <button
                 key={c}
+                aria-label={`Цвет стикера ${c}`}
+                aria-pressed={stickyColor === c}
                 onClick={() => setStickyColor(c)}
                 className={`w-10 h-10 rounded-lg border border-gray-200 hover:scale-110 transition-transform ${stickyColor === c ? 'ring-2 ring-blue-500 ring-offset-1' : ''}`}
                 style={{ backgroundColor: c }}
@@ -420,6 +458,11 @@ export function Toolbar() {
             ].map((shape) => (
               <button
                 key={shape.id}
+                {...toolLabels(
+                  shape.label,
+                  shape.id as 'rect' | 'circle' | 'triangle',
+                  tool === shape.id,
+                )}
                 onClick={() => {
                   setTool(shape.id as ToolType);
                   setActiveFlyout(null);
@@ -440,6 +483,8 @@ export function Toolbar() {
               {COLORS.map((c) => (
                 <button
                   key={c}
+                  aria-label={`Цвет фигуры ${c}`}
+                  aria-pressed={shapeColor === c}
                   onClick={() => setShapeColor(c)}
                   className={`w-9 h-9 rounded-lg border border-gray-200 hover:scale-110 transition-transform ${shapeColor === c ? 'ring-2 ring-blue-500 ring-offset-1' : ''}`}
                   style={{ backgroundColor: c }}

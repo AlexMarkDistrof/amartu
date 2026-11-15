@@ -1,6 +1,5 @@
 import { Check, Copy, Download, Upload, ArrowLeft, History } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { syncConfig } from '../lib/config';
 import { objectsMap, ydoc, undoManager } from '../lib/yjs';
 import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib/board-file.js';
@@ -155,11 +154,7 @@ export function BoardHeader({
           <span>История</span>
         </button>
       )}
-      {historyOpen &&
-        createPortal(
-          <BoardHistory readOnly={readOnly} onClose={() => setHistoryOpen(false)} />,
-          document.body,
-        )}
+      {historyOpen && <BoardHistory readOnly={readOnly} onClose={() => setHistoryOpen(false)} />}
       {message && (
         <div
           role="status"

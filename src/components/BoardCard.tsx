@@ -4,13 +4,16 @@ import { BoardCover } from './BoardCover';
 
 export function BoardCard({
   board,
+  showLastOpened,
   favoritePending,
   onToggleFavorite,
 }: {
   board: BoardListItem;
+  showLastOpened: boolean;
   favoritePending: boolean;
   onToggleFavorite: (trigger: HTMLButtonElement) => void;
 }) {
+  const date = showLastOpened ? board.lastOpenedAt : board.updatedAt;
   return (
     <article className="board-card">
       <a href={`/?board=${encodeURIComponent(board.id)}`} className="board-card-link">
@@ -19,8 +22,9 @@ export function BoardCard({
           <div>
             <h3>{board.title}</h3>
             <p>
-              {board.updatedAt
-                ? 'Обновлено ' + new Date(board.updatedAt).toLocaleDateString('ru-RU')
+              {date
+                ? (showLastOpened ? 'Открыто ' : 'Обновлено ') +
+                  new Date(date).toLocaleDateString('ru-RU')
                 : 'Новая доска'}
             </p>
           </div>

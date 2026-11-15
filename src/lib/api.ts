@@ -19,6 +19,7 @@ export interface Board {
 }
 export interface BoardListItem extends Board {
   favorite: boolean;
+  lastOpenedAt: string | null;
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {

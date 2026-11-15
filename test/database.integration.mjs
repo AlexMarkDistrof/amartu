@@ -92,6 +92,10 @@ try {
   await request(coverPath, { status: 401 });
   await request(coverPath, { cookie: viewer.cookie, status: 404 });
   assert.deepEqual((await request(coverPath, { cookie: owner.cookie })).objects, []);
+  const openBoard = (cookie, status = 200) =>
+    request(`/api/boards/${board.id}/open`, { cookie, method: 'POST', status });
+  await openBoard(undefined, 401);
+  await openBoard(viewer.cookie, 404);
   const setFavorite = (cookie, favorite, status = 200) =>
     request(`/api/boards/${board.id}/favorite`, {
       cookie,
@@ -115,6 +119,18 @@ try {
     const { boards } = await request(`/api/boards?workspaceId=${workspaceId}`, { cookie });
     return boards.find((item) => item.id === board.id);
   }
+  assert.equal((await listedBoard(viewer.cookie)).lastOpenedAt, null);
+  const [opened] = await Promise.all([openBoard(viewer.cookie), openBoard(viewer.cookie)]);
+  assert.equal(opened.board.role, 'viewer');
+  assert.equal(opened.board.id, board.id);
+  const openedBoard = await listedBoard(viewer.cookie);
+  assert.ok(Number.isFinite(Date.parse(openedBoard.lastOpenedAt)));
+  assert.equal(openedBoard.updatedAt, visible.board.updatedAt);
+  assert.equal((await listedBoard(owner.cookie)).lastOpenedAt, null);
+  const visits = await pool.query('SELECT user_id FROM board_visits WHERE board_id = $1', [
+    board.id,
+  ]);
+  assert.deepEqual(visits.rows, [{ user_id: viewer.user.id }]);
   assert.equal((await listedBoard(viewer.cookie)).favorite, false);
   await setFavorite(viewer.cookie, 'true', 400);
   assert.equal((await setFavorite(viewer.cookie, true)).favorite, true);

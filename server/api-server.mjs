@@ -274,16 +274,22 @@ async function route(request, response) {
     if (!workspaceId) throw new HttpError(400, 'workspaceId is required.');
     await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor', 'commenter', 'viewer']);
     const { rows } = await getPool().query(
-      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at,
+      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, board_visits.last_opened_at,
               board_favorites.board_id IS NOT NULL AS favorite
          FROM boards LEFT JOIN board_favorites
            ON board_favorites.board_id = boards.id AND board_favorites.user_id = $2
+         LEFT JOIN board_visits
+           ON board_visits.board_id = boards.id AND board_visits.user_id = $2
         WHERE boards.workspace_id = $1 AND boards.archived_at IS NULL
         ORDER BY boards.updated_at DESC`,
       [workspaceId, user.id],
     );
     return send(response, 200, {
-      boards: rows.map((row) => ({ ...toBoard(row), favorite: row.favorite })),
+      boards: rows.map((row) => ({
+        ...toBoard(row),
+        favorite: row.favorite,
+        lastOpenedAt: row.last_opened_at,
+      })),
     });
   }
 
@@ -399,6 +405,30 @@ async function route(request, response) {
     } finally {
       client.release();
     }
+  }
+
+  const openMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/open$/);
+  if (openMatch && request.method === 'POST') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const {
+      rows: [board],
+    } = await getPool().query(
+      `WITH accessible AS (
+         SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, workspace_members.role
+           FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+          WHERE boards.id = $1 AND workspace_members.user_id = $2 AND boards.archived_at IS NULL
+       ), visited AS (
+         INSERT INTO board_visits (user_id, board_id, last_opened_at)
+         SELECT $2, id, statement_timestamp() FROM accessible
+         ON CONFLICT (user_id, board_id) DO UPDATE
+         SET last_opened_at = GREATEST(board_visits.last_opened_at, EXCLUDED.last_opened_at)
+       )
+       SELECT * FROM accessible`,
+      [openMatch[1], user.id],
+    );
+    if (!board) throw new HttpError(404, 'Board not found.');
+    return send(response, 200, { board: toBoard(board) });
   }
 
   const favoriteMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/favorite$/);

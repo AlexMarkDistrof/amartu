@@ -358,6 +358,52 @@ test('favorite boards from their cards and find them with the workspace filter',
   await expect(star).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('recent boards follow personal opening order, including direct links', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 430, height: 800 });
+  const suffix = randomUUID();
+  const first = 'План запуска';
+  const second = 'Материалы занятия';
+  const unopened = 'Доска без открытий';
+  await register(page, app, `recent-${suffix}@example.test`, 'Автор доски');
+  await createBoard(page, suffix, first);
+  const directLink = page.url();
+  const back = page.getByRole('link', { name: 'Выйти из доски к списку досок' });
+  await back.click();
+  const workspaceId = new URL(page.url()).searchParams.get('workspace');
+  await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Название новой доски' }).fill(second);
+  await page.getByRole('button', { name: 'Создать доску', exact: true }).click();
+  await expectSaved(page);
+  await back.click();
+
+  const response = await page.request.post(`${app.config.apiUrl}/api/boards`, {
+    data: { workspaceId, title: unopened },
+  });
+  expect(response.status()).toBe(201);
+  await page.reload();
+  const titles = page.locator('.board-card h3');
+  await expect(titles).toHaveText([unopened, second, first]);
+  const recent = page.getByRole('button', { name: 'Недавние', exact: true });
+  await recent.press('Space');
+  await expect(recent).toHaveAttribute('aria-pressed', 'true');
+  await expect(titles).toHaveText([second, first]);
+  await expect(page.locator('.board-card p').first()).toHaveText(/^Открыто /);
+  await page.getByRole('textbox', { name: 'Найти доску' }).fill('запуска');
+  await expect(titles).toHaveText([first]);
+
+  await page.goto(directLink);
+  await expectSaved(page);
+  await back.click();
+  await recent.click();
+  await expect(titles).toHaveText([first, second]);
+  await page.getByRole('button', { name: 'Избранное', exact: true }).click();
+  await expect(recent).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('heading', { name: 'В избранном пока пусто' })).toBeVisible();
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

@@ -15,11 +15,15 @@ import {
   Layers3,
   ArrowRight,
   Star,
+  Clock3,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { ThemePicker, ThemeGallery } from './ThemePicker';
 import { BoardPreview } from './BoardPreview';
 import { BoardCard } from './BoardCard';
+
+const RECENT_BOARD_LIMIT = 20;
+type BoardListMode = 'all' | 'favorites' | 'recent';
 
 export default function Dashboard() {
   const [user, setUser] = useState<Account | null>(null);
@@ -36,9 +40,10 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [boardsLoading, setBoardsLoading] = useState(false);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [listMode, setListMode] = useState<BoardListMode>('all');
   const [pendingFavorites, setPendingFavorites] = useState<ReadonlySet<string>>(new Set());
   const favoriteFilter = useRef<HTMLButtonElement>(null);
+  const recentFilter = useRef<HTMLButtonElement>(null);
   const favoriteRequests = useRef(
     new Map<string, { workspaceId: string; result: Promise<{ favorite: boolean }> }>(),
   );
@@ -207,14 +212,25 @@ export default function Dashboard() {
 
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const canEdit = workspace && ['owner', 'editor'].includes(workspace.role);
-  const listedBoards = boards.filter(
-    (board) => board.workspaceId === workspaceId && (!favoritesOnly || board.favorite),
-  );
+  const workspaceBoards = boards.filter((board) => board.workspaceId === workspaceId);
+  let listedBoards = workspaceBoards;
+  if (listMode === 'favorites') listedBoards = workspaceBoards.filter((board) => board.favorite);
+  if (listMode === 'recent') {
+    listedBoards = workspaceBoards
+      .filter((board) => board.lastOpenedAt)
+      .sort((a, b) => Date.parse(b.lastOpenedAt!) - Date.parse(a.lastOpenedAt!))
+      .slice(0, RECENT_BOARD_LIMIT);
+  }
   const search = query.trim().toLocaleLowerCase();
   const filteredBoards = listedBoards.filter((board) =>
     board.title.toLocaleLowerCase().includes(search),
   );
-  const favoritesEmpty = favoritesOnly && listedBoards.length === 0;
+  const filteredListEmpty = listMode !== 'all' && listedBoards.length === 0;
+  const listTitle = { all: 'Все доски', favorites: 'Избранные доски', recent: 'Недавние доски' };
+
+  function toggleListMode(mode: Exclude<BoardListMode, 'all'>) {
+    setListMode((current) => (current === mode ? 'all' : mode));
+  }
 
   if (loading)
     return (
@@ -487,19 +503,27 @@ export default function Dashboard() {
               )}
               <div className="boards-toolbar">
                 <h2>
-                  {favoritesOnly ? 'Избранные доски' : 'Все доски'}{' '}
-                  <span>{listedBoards.length}</span>
+                  {listTitle[listMode]} <span>{listedBoards.length}</span>
                 </h2>
                 {workspace && (
                   <div className="board-list-controls">
                     <button
                       type="button"
                       ref={favoriteFilter}
-                      className="board-favorite-filter"
-                      aria-pressed={favoritesOnly}
-                      onClick={() => setFavoritesOnly((current) => !current)}
+                      className="board-list-filter"
+                      aria-pressed={listMode === 'favorites'}
+                      onClick={() => toggleListMode('favorites')}
                     >
                       <Star size={15} aria-hidden="true" /> Избранное
+                    </button>
+                    <button
+                      type="button"
+                      ref={recentFilter}
+                      className="board-list-filter"
+                      aria-pressed={listMode === 'recent'}
+                      onClick={() => toggleListMode('recent')}
+                    >
+                      <Clock3 size={15} aria-hidden="true" /> Недавние
                     </button>
                     <label className="board-search">
                       <Search size={15} aria-hidden="true" />
@@ -523,6 +547,7 @@ export default function Dashboard() {
                     <BoardCard
                       key={board.id}
                       board={board}
+                      showLastOpened={listMode === 'recent'}
                       favoritePending={pendingFavorites.has(board.id)}
                       onToggleFavorite={(trigger) => void toggleFavorite(board, trigger)}
                     />
@@ -533,8 +558,10 @@ export default function Dashboard() {
                 <div className="workspace-empty">
                   <Layers3 size={38} />
                   <h2>
-                    {favoritesEmpty
-                      ? 'В избранном пока пусто'
+                    {filteredListEmpty
+                      ? listMode === 'recent'
+                        ? 'Недавних досок пока нет'
+                        : 'В избранном пока пусто'
                       : search
                         ? 'Такой доски пока нет'
                         : workspace
@@ -542,22 +569,25 @@ export default function Dashboard() {
                           : 'Создайте своё пространство'}
                   </h2>
                   <p>
-                    {favoritesEmpty
-                      ? 'Отметьте нужную доску звёздочкой в общем списке.'
+                    {filteredListEmpty
+                      ? listMode === 'recent'
+                        ? 'Откройте доску в этом пространстве, чтобы она появилась здесь.'
+                        : 'Отметьте нужную доску звёздочкой в общем списке.'
                       : search
                         ? 'Попробуйте другое название.'
                         : workspace
                           ? 'Создайте доску и начните с заметки, схемы или готового шаблона.'
                           : 'Укажите название и адрес в панели слева, затем добавьте первую доску.'}
                   </p>
-                  {favoritesEmpty ? (
+                  {filteredListEmpty ? (
                     <button
                       type="button"
                       className="button-secondary"
                       onClick={() => {
-                        setFavoritesOnly(false);
+                        setListMode('all');
                         setQuery('');
-                        favoriteFilter.current?.focus();
+                        const filter = listMode === 'recent' ? recentFilter : favoriteFilter;
+                        filter.current?.focus();
                       }}
                     >
                       Показать все доски

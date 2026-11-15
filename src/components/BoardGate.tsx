@@ -12,7 +12,8 @@ export default function BoardGate() {
   useEffect(() => {
     if (!syncConfig.managed) return;
     const controller = new AbortController();
-    api<{ board: Board }>(`/api/boards/${encodeURIComponent(syncConfig.boardId)}`, {
+    api<{ board: Board }>(`/api/boards/${encodeURIComponent(syncConfig.boardId)}/open`, {
+      method: 'POST',
       signal: controller.signal,
     })
       .then((data) => setBoard(data.board))

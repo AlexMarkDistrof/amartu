@@ -1,13 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Layer, Stage } from 'react-konva';
 import type { Layer as LayerNode } from 'konva/lib/Layer';
 import { api } from '../lib/api';
 import type { CanvasObject } from '../types';
 import { BoardObject } from './BoardObject';
 
-function CoverCanvas({ objects }: { objects: CanvasObject[] }) {
+export function CanvasPreview({ objects }: { objects: CanvasObject[] }) {
   const container = useRef<HTMLDivElement>(null);
-  const layer = useRef<LayerNode>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const renderOrder = useMemo(
@@ -26,28 +25,34 @@ function CoverCanvas({ objects }: { objects: CanvasObject[] }) {
     return () => observer.disconnect();
   }, []);
 
-  useLayoutEffect(() => {
-    const content = layer.current;
+  const fitLayer = useCallback((content: LayerNode | null) => {
     if (!content) return;
-    const bounds = content.getClientRect({ skipTransform: true });
-    const scale = Math.min(
-      1,
-      Math.max(1, size.width - 32) / Math.max(1, bounds.width),
-      Math.max(1, size.height - 24) / Math.max(1, bounds.height),
-    );
-    content.scale({ x: scale, y: scale });
-    content.position({
-      x: (size.width - bounds.width * scale) / 2 - bounds.x * scale,
-      y: (size.height - bounds.height * scale) / 2 - bounds.y * scale,
+    // #ENG Measure after Konva has attached the shapes but before it paints them.
+    // #RU Измеряем фигуры после добавления в слой Konva и до их отрисовки.
+    content.on('beforeDraw.preview', () => {
+      const stage = content.getStage();
+      if (!stage) return;
+      const width = stage.width();
+      const height = stage.height();
+      const bounds = content.getClientRect({ skipTransform: true });
+      const scale = Math.min(
+        1,
+        Math.max(1, width - 32) / Math.max(1, bounds.width),
+        Math.max(1, height - 24) / Math.max(1, bounds.height),
+      );
+      content.scale({ x: scale, y: scale });
+      content.position({
+        x: (width - bounds.width * scale) / 2 - bounds.x * scale,
+        y: (height - bounds.height * scale) / 2 - bounds.y * scale,
+      });
     });
-    content.batchDraw();
-  }, [size, objects]);
+  }, []);
 
   return (
     <div ref={container} className="board-thumbnail-content">
       {size.width > 0 && size.height > 0 && (
         <Stage width={size.width} height={size.height} listening={false}>
-          <Layer ref={layer} listening={false}>
+          <Layer ref={fitLayer} listening={false}>
             {renderOrder.map((object) => (
               <BoardObject key={object.id} object={object} objects={byId} />
             ))}
@@ -91,7 +96,7 @@ export function BoardCover({ boardId, updatedAt }: { boardId: string; updatedAt?
 
   return (
     <div ref={container} className="board-thumbnail" aria-hidden="true">
-      {objects.length > 0 && <CoverCanvas objects={objects} />}
+      {objects.length > 0 && <CanvasPreview objects={objects} />}
     </div>
   );
 }

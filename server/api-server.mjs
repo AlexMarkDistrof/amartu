@@ -19,7 +19,7 @@ import { createRateLimiter } from './rate-limit.mjs';
 import { getCurrentUser } from './session-user.mjs';
 import { HttpError } from './http-error.mjs';
 import { handleBoardFeatures } from './board-features.mjs';
-import { getBoardCover } from './board-cover.mjs';
+import { discardBoardCover, getBoardCover } from './board-cover.mjs';
 
 const host = process.env.AMARTU_API_HOST || '127.0.0.1';
 const port = Number(process.env.AMARTU_API_PORT || 4000);
@@ -135,7 +135,7 @@ async function route(request, response) {
   applyCors(request, response);
   if (request.method === 'OPTIONS') {
     response.writeHead(204, {
-      'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+      'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
       'access-control-allow-headers': 'content-type',
     });
     return response.end();
@@ -312,6 +312,12 @@ async function route(request, response) {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 331))', [boardId]);
+      const retired = await client.query(
+        "SELECT 1 FROM audit_events WHERE entity_type = 'board' AND entity_id = $1 AND action = 'board.deleted' LIMIT 1",
+        [boardId],
+      );
+      if (retired.rowCount) throw new HttpError(409, 'This board ID is already in use.');
       await client.query(
         'INSERT INTO boards (id, workspace_id, title, created_by) VALUES ($1, $2, $3, $4)',
         [boardId, workspaceId, title, user.id],
@@ -522,6 +528,42 @@ async function route(request, response) {
   }
 
   const boardMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})$/);
+  if (boardMatch && request.method === 'DELETE') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const boardId = boardMatch[1];
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 331))', [boardId]);
+      const {
+        rows: [board],
+      } = await client.query(
+        `SELECT boards.workspace_id, boards.archived_at, workspace_members.role
+           FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+          WHERE boards.id = $1 AND workspace_members.user_id = $2 FOR UPDATE OF boards`,
+        [boardId, user.id],
+      );
+      if (!board) throw new HttpError(404, 'Board not found.');
+      if (board.role !== 'owner') throw new HttpError(403, 'Insufficient workspace permission.');
+      if (!board.archived_at) throw new HttpError(409, 'Archive the board before deleting it.');
+      await client.query('DELETE FROM boards WHERE id = $1', [boardId]);
+      await client.query(
+        'INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id) VALUES ($1, $2, $3, $4, $5, $6)',
+        [randomUUID(), board.workspace_id, user.id, 'board.deleted', 'board', boardId],
+      );
+      await client.query("SELECT pg_notify('amartu_board_deleted', $1)", [boardId]);
+      await client.query('COMMIT');
+      discardBoardCover(boardId);
+      response.writeHead(204).end();
+      return;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
   if (boardMatch && request.method === 'GET') {
     const user = await requireUser(request);
     const { rows } = await getPool().query(

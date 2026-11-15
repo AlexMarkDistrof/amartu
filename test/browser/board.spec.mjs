@@ -239,14 +239,17 @@ test('rename a board from its header and reopen it from the workspace', async ({
 });
 
 function coverHasColor(cover, rgb) {
-  return cover.locator('canvas').evaluate((canvas, color) => {
-    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3] === 255 && color.every((value, channel) => data[i + channel] === value))
-        return true;
-    }
-    return false;
-  }, rgb);
+  return cover
+    .locator('canvas')
+    .last()
+    .evaluate((canvas, color) => {
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 255 && color.every((value, channel) => data[i + channel] === value))
+          return true;
+      }
+      return false;
+    }, rgb);
 }
 
 test('workspace cards render saved canvas contents and reflect board edits', async ({
@@ -473,6 +476,18 @@ test('manage boards from the context menu on cards and inside the editor', async
   await expectSaved(page);
   expect(page.url()).toBe(boardUrl);
   expect((await exportObjects(page))[0]).toMatchObject({ type: 'sticky', x: 320, y: 350 });
+  await openMenu(page.getByTitle('Рабочий план', { exact: true }));
+  await menu.getByRole('menuitem', { name: 'Удалить доску' }).click();
+  await page.getByRole('button', { name: 'Удалить в архив' }).click();
+  await archive.click();
+  await page.getByRole('button', { name: /Действия с доской «Рабочий план»/ }).click();
+  await menu.getByRole('menuitem', { name: 'Удалить навсегда' }).click();
+  const permanent = page.getByRole('dialog', { name: 'Удалить доску навсегда?' });
+  const confirm = permanent.getByRole('button', { name: 'Удалить навсегда', exact: true });
+  await expect(confirm).toBeDisabled();
+  await permanent.getByRole('textbox').fill('УДАЛИТЬ');
+  await confirm.click();
+  await expect(page.getByRole('heading', { name: 'Архив пока пуст' })).toBeVisible();
 });
 
 test('scrollbar colors follow the selected theme', async ({ page, app }) => {
@@ -486,6 +501,77 @@ test('scrollbar colors follow the selected theme', async ({ page, app }) => {
   await expect(root).toHaveAttribute('data-theme', 'pearl');
   expect(graphite).not.toBe('auto');
   expect(await colors()).not.toBe(graphite);
+});
+
+test('preview templates, insert real objects and choose a tool from its example', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 575, height: 730 });
+  const suffix = randomUUID();
+  await register(page, app, `library-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска с шаблонами');
+  const trigger = page.getByRole('button', { name: 'Шаблоны', exact: true });
+  const modal = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  await trigger.click();
+  const retro = modal.getByRole('button', { name: 'Ретроспектива', exact: true });
+  await expect(retro.locator('canvas')).toBeVisible();
+  await expect.poll(() => coverHasColor(retro, [187, 247, 208])).toBe(true);
+  await retro.click();
+  await expect(modal.getByRole('heading', { name: 'Ретроспектива', exact: true })).toBeFocused();
+  await expect
+    .poll(() => coverHasColor(modal.locator('.board-library-detail'), [187, 247, 208]))
+    .toBe(true);
+  await modal.getByRole('button', { name: 'Все шаблоны' }).click();
+  await expect(retro).toBeFocused();
+  await page.keyboard.press('Escape');
+  expect(await exportObjects(page)).toEqual([]);
+  await trigger.click();
+
+  await retro.click();
+  await modal.getByRole('button', { name: 'Добавить на доску' }).click();
+  await expect(modal).toHaveCount(0);
+  const objects = await exportObjects(page);
+  expect(objects.filter((object) => object.type === 'frame').map((object) => object.text)).toEqual([
+    'Что получилось',
+    'Что мешало',
+    'Что попробуем',
+  ]);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual([]);
+
+  await trigger.click();
+  await modal.getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await modal.getByRole('button', { name: 'Треугольник', exact: true }).click();
+  await expect(modal.getByRole('heading', { name: 'Треугольник', exact: true })).toBeFocused();
+  await modal.getByRole('button', { name: 'Выбрать инструмент' }).click();
+  await expect(modal).toHaveCount(0);
+  await page.mouse.click(260, 300);
+  expect(await exportObjects(page)).toEqual([expect.objectContaining({ type: 'triangle' })]);
+});
+
+test('align selected objects from the canvas menu and undo in one step', async ({ page, app }) => {
+  const suffix = randomUUID();
+  await register(page, app, `align-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска для выравнивания');
+  await page.keyboard.press('KeyR');
+  await page.mouse.click(320, 310);
+  await page.mouse.click(540, 450);
+  const original = await exportObjects(page);
+  await page.keyboard.press('KeyV');
+  await page.mouse.click(350, 339);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(565, 477);
+  await page.keyboard.up('Shift');
+  await page.mouse.click(350, 339, { button: 'right' });
+  await page.getByText('Выровнять', { exact: true }).click();
+  await page.getByRole('button', { name: 'По верхнему краю', exact: true }).click();
+  expect((await exportObjects(page)).map(({ x, y }) => [x, y])).toEqual([
+    [320, 310],
+    [540, 310],
+  ]);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual(original);
 });
 
 async function touchInput(page) {
@@ -620,6 +706,9 @@ test('stylus draws one stroke and discards cancelled pointer gestures', async ({
   await page.keyboard.press('KeyN');
   await pen('mousePressed', 350, 370);
   await pen('mouseReleased', 350, 370, 0);
+  await expect
+    .poll(() => coverHasColor(page.locator('.konvajs-content'), [254, 240, 138]))
+    .toBe(true);
   await page.keyboard.press('KeyV');
   await pen('mousePressed', 380, 400);
   await pen('mouseMoved', 420, 445);

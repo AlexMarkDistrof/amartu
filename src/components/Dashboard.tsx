@@ -589,6 +589,7 @@ export default function Dashboard() {
                       favoritePending={pendingFavorites.has(board.id)}
                       onToggleFavorite={(trigger) => void toggleFavorite(board, trigger)}
                       onManage={canEdit ? (action) => setBoardAction({ action, board }) : undefined}
+                      canDelete={workspace?.role === 'owner'}
                     />
                   ))}
                 </div>
@@ -672,7 +673,7 @@ export default function Dashboard() {
                   <ArchiveBoardDialog
                     boardId={boardAction.board.id}
                     title={boardAction.board.title}
-                    archive={boardAction.action === 'archive'}
+                    action={boardAction.action}
                     onClose={() => setBoardAction(null)}
                     onSaved={() => {
                       setBoards((current) =>

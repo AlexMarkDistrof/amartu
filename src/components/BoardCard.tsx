@@ -3,7 +3,7 @@ import type { BoardListItem } from '../lib/api';
 import { BoardCover } from './BoardCover';
 import { BoardActions, useBoardActions } from './BoardActions';
 
-export type BoardCardAction = 'rename' | 'archive' | 'restore';
+export type BoardCardAction = 'rename' | 'archive' | 'restore' | 'delete';
 
 export function BoardCard({
   board,
@@ -11,12 +11,14 @@ export function BoardCard({
   favoritePending,
   onToggleFavorite,
   onManage,
+  canDelete,
 }: {
   board: BoardListItem;
   showLastOpened: boolean;
   favoritePending: boolean;
   onToggleFavorite: (trigger: HTMLButtonElement) => void;
   onManage?: (action: BoardCardAction) => void;
+  canDelete: boolean;
 }) {
   const menu = useBoardActions();
   const date = board.archivedAt ?? (showLastOpened ? board.lastOpenedAt : board.updatedAt);
@@ -67,7 +69,12 @@ export function BoardCard({
           className={board.archivedAt ? 'board-favorite' : 'board-favorite board-card-actions'}
           actions={
             board.archivedAt
-              ? [{ label: 'Восстановить доску', run: () => onManage('restore') }]
+              ? [
+                  { label: 'Восстановить доску', run: () => onManage('restore') },
+                  ...(canDelete
+                    ? [{ label: 'Удалить навсегда', danger: true, run: () => onManage('delete') }]
+                    : []),
+                ]
               : [
                   { label: 'Переименовать', run: () => onManage('rename') },
                   { label: 'Удалить доску', danger: true, run: () => onManage('archive') },

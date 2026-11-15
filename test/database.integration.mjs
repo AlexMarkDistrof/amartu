@@ -366,6 +366,35 @@ try {
     audit.rows.map((row) => row.action),
     ['board.archived', 'board.restored'],
   );
+  const remove = (cookie, status) =>
+    fetch(`${base}/api/boards/${board.id}`, { method: 'DELETE', headers: { cookie } }).then(
+      (response) => assert.equal(response.status, status),
+    );
+  await remove(owner.cookie, 409);
+  await archive(owner.cookie, true);
+  await request(`/api/workspaces/${workspaceId}/members`, {
+    cookie: owner.cookie,
+    body: { email: viewer.user.email, role: 'editor' },
+  });
+  await remove(viewer.cookie, 403);
+  const disconnected = once(provider.ws, 'close', { signal: AbortSignal.timeout(5000) });
+  await remove(owner.cookie, 204);
+  await disconnected;
+  await openBoard(owner.cookie, 404);
+  assert.equal((await request(archivePath, { cookie: owner.cookie })).boards.length, 0);
+  const remains = await pool.query(
+    `SELECT
+        EXISTS (SELECT 1 FROM board_updates WHERE board_id = $1) AS updates,
+        EXISTS (SELECT 1 FROM board_snapshots WHERE board_id = $1) AS snapshots,
+        EXISTS (SELECT 1 FROM comment_threads WHERE board_id = $1) AS comments`,
+    [board.id],
+  );
+  assert.deepEqual(remains.rows[0], { updates: false, snapshots: false, comments: false });
+  await request('/api/boards', {
+    cookie: owner.cookie,
+    status: 409,
+    body: { id: board.id, workspaceId, title: 'Tombstone' },
+  });
   console.log(
     'PASS PostgreSQL migrations, sessions, workspace roles, last-owner protection and Yjs recovery',
   );

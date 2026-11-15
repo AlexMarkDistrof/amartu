@@ -27,16 +27,22 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
 
   async function load(boardId) {
     if (!rooms.has(boardId)) {
-      const state = { pending: Promise.resolve(), error: null, ready: null, lastId: '0' };
+      const state = {
+        pending: Promise.resolve(),
+        error: null,
+        ready: null,
+        lastId: '0',
+        discarded: false,
+      };
       state.ready = (async () => {
         const document = getDocument(boardId);
         state.lastId = await loadBoardDocument(pool, document, boardId);
         document.on('update', (update) => {
-          if (state.error) return;
+          if (state.error || state.discarded) return;
           const buffer = Buffer.from(update);
           state.pending = state.pending
             .then(async () => {
-              if (state.error) return;
+              if (state.error || state.discarded) return;
               const result = await pool.query(
                 `WITH saved AS (
                 INSERT INTO board_updates (board_id, update_data) VALUES ($1, $2) RETURNING id, board_id
@@ -47,6 +53,7 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
               state.lastId = String(result.rows[0].id);
             })
             .catch((error) => {
+              if (state.discarded) return;
               state.error = error;
               onFailure(boardId, error);
             });
@@ -54,10 +61,13 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
         return document;
       })();
       rooms.set(boardId, state);
-      state.ready.catch(() => rooms.delete(boardId));
+      state.ready.catch(() => {
+        if (rooms.get(boardId) === state) rooms.delete(boardId);
+      });
     }
     const state = rooms.get(boardId);
     const document = await state.ready;
+    if (state.discarded) throw new Error('Board deleted');
     if (state.error) throw state.error;
     return document;
   }
@@ -65,18 +75,22 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
   async function flushBoard(boardId) {
     await load(boardId);
     const state = rooms.get(boardId);
+    if (!state) throw new Error('Board deleted');
     await state.pending;
+    if (state.discarded) throw new Error('Board deleted');
     if (state.error) throw state.error;
   }
 
   async function snapshot(boardId, title, userId) {
     await load(boardId);
     const state = rooms.get(boardId);
+    if (!state) throw new Error('Board deleted');
     // #ENG Capture bytes before queueing the snapshot, keeping its journal boundary exact.
     // #RU Фиксируем байты до постановки снимка в очередь, сохраняя точную границу журнала.
     const bytes = Buffer.from(Y.encodeStateAsUpdate(await state.ready));
     const id = randomUUID();
     const operation = state.pending.then(async () => {
+      if (state.discarded) throw new Error('Board deleted');
       if (state.error) throw state.error;
       const result = await pool.query(
         'INSERT INTO board_snapshots (id, board_id, title, snapshot_data, last_update_id, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, title, created_at',
@@ -87,6 +101,7 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
     state.pending = operation
       .then(() => undefined)
       .catch((error) => {
+        if (state.discarded) return;
         state.error = error;
         onFailure(boardId, error);
       });
@@ -101,5 +116,11 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
     }
   }
 
-  return { load, flush, flushBoard, snapshot };
+  function discard(boardId) {
+    const state = rooms.get(boardId);
+    if (state) state.discarded = true;
+    rooms.delete(boardId);
+  }
+
+  return { load, flush, flushBoard, snapshot, discard };
 }

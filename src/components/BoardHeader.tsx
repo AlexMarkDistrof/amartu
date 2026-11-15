@@ -153,7 +153,7 @@ export function BoardHeader({
         <ArchiveBoardDialog
           boardId={boardId}
           title={title}
-          archive
+          action="archive"
           checkBeforeSaving={() =>
             getSaveStatus() === 'saved'
               ? undefined

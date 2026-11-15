@@ -12,6 +12,7 @@ import { isBoardId } from '../src/lib/board-id.js';
 import { isReadOnlyMessage } from './readonly-protocol.mjs';
 import { createBoardPersistence } from './board-persistence.mjs';
 import { getPool, closePool } from './db.mjs';
+import pg from 'pg';
 
 const require = createRequire(import.meta.url);
 const WebSocket = require('ws');
@@ -28,6 +29,43 @@ const persistence = requireAuth
       docs.get(boardId)?.conns.forEach((_, socket) => socket.close(1011, 'Storage unavailable'));
     })
   : null;
+let deletionListener;
+let deletionRetry;
+let shuttingDown = false;
+
+async function listenForBoardDeletion() {
+  const client = new pg.Client({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 5000,
+  });
+  deletionListener = client;
+  function retry() {
+    if (deletionListener !== client) return;
+    deletionListener = undefined;
+    void client.end().catch(() => {});
+    if (!shuttingDown) {
+      deletionRetry = setTimeout(() => void listenForBoardDeletion(), 2000);
+      deletionRetry.unref();
+    }
+  }
+  client.on('error', retry);
+  client.on('end', retry);
+  client.on('notification', ({ payload: boardId }) => {
+    if (!isBoardId(boardId)) return;
+    const document = docs.get(boardId);
+    persistence.discard(boardId);
+    docs.delete(boardId);
+    document?.conns.forEach((_, socket) => socket.close(1008, 'Board deleted'));
+    document?.destroy();
+  });
+  try {
+    await client.connect();
+    await client.query('LISTEN amartu_board_deleted');
+  } catch {
+    retry();
+  }
+}
+if (persistence) void listenForBoardDeletion();
 
 const server = http.createServer((request, response) => {
   if (request.url === '/health') {
@@ -137,7 +175,6 @@ server.listen(port, host, () => {
   if (process.connected) process.send({ type: 'listening', port: server.address().port });
 });
 
-let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -150,6 +187,10 @@ async function shutdown() {
     process.exitCode = 1;
   } finally {
     docs.forEach((document) => document.destroy());
+    clearTimeout(deletionRetry);
+    const listener = deletionListener;
+    deletionListener = undefined;
+    await listener?.end().catch(() => {});
     await closePool();
     if (process.connected) process.disconnect();
   }

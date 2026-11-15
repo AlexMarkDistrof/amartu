@@ -8,6 +8,12 @@ const MAX_OBJECTS = 120;
 const MAX_POINTS = 128;
 const covers = new Map();
 
+export function discardBoardCover(boardId) {
+  for (const key of covers.keys()) {
+    if (key.startsWith(`${boardId}:`)) covers.delete(key);
+  }
+}
+
 function projectObject(object) {
   try {
     const { tags, comments, ...appearance } = object;

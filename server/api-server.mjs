@@ -90,6 +90,7 @@ const toBoard = (row) => ({
   title: row.title,
   updatedAt: row.updated_at,
   role: row.role,
+  archivedAt: row.archived_at,
 });
 const normalizeBoardTitle = (value) => {
   const title = typeof value === 'string' ? value.trim() : '';
@@ -272,17 +273,23 @@ async function route(request, response) {
     const user = await requireUser(request);
     const workspaceId = url.searchParams.get('workspaceId');
     if (!workspaceId) throw new HttpError(400, 'workspaceId is required.');
-    await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor', 'commenter', 'viewer']);
+    const archived = url.searchParams.get('archived') === '1';
+    await requireWorkspaceRole(
+      user.id,
+      workspaceId,
+      archived ? ['owner', 'editor'] : ['owner', 'editor', 'commenter', 'viewer'],
+    );
     const { rows } = await getPool().query(
-      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, board_visits.last_opened_at,
+      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, boards.archived_at,
+              board_visits.last_opened_at,
               board_favorites.board_id IS NOT NULL AS favorite
          FROM boards LEFT JOIN board_favorites
            ON board_favorites.board_id = boards.id AND board_favorites.user_id = $2
          LEFT JOIN board_visits
            ON board_visits.board_id = boards.id AND board_visits.user_id = $2
-        WHERE boards.workspace_id = $1 AND boards.archived_at IS NULL
-        ORDER BY boards.updated_at DESC`,
-      [workspaceId, user.id],
+        WHERE boards.workspace_id = $1 AND (boards.archived_at IS NOT NULL) = $3
+        ORDER BY COALESCE(boards.archived_at, boards.updated_at) DESC`,
+      [workspaceId, user.id, archived],
     );
     return send(response, 200, {
       boards: rows.map((row) => ({
@@ -405,6 +412,44 @@ async function route(request, response) {
     } finally {
       client.release();
     }
+  }
+
+  const archiveMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/archive$/);
+  if (archiveMatch && request.method === 'PATCH') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const { archived } = await readJson(request);
+    if (typeof archived !== 'boolean') throw new HttpError(400, 'Archived must be a boolean.');
+    const {
+      rows: [board],
+    } = await getPool().query(
+      `WITH accessible AS (
+         SELECT boards.id, boards.workspace_id, boards.archived_at, workspace_members.role
+           FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+          WHERE boards.id = $1 AND workspace_members.user_id = $2
+          FOR UPDATE OF boards
+       ), changed AS (
+         UPDATE boards SET archived_at = CASE WHEN $3 THEN NOW() ELSE NULL END
+           FROM accessible WHERE boards.id = accessible.id AND accessible.role IN ('owner', 'editor')
+            AND (accessible.archived_at IS NOT NULL) <> $3
+         RETURNING boards.id, boards.workspace_id
+       ), audited AS (
+         INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id)
+         SELECT $4, workspace_id, $2, $5, 'board', id FROM changed
+       )
+       SELECT role FROM accessible`,
+      [
+        archiveMatch[1],
+        user.id,
+        archived,
+        randomUUID(),
+        archived ? 'board.archived' : 'board.restored',
+      ],
+    );
+    if (!board) throw new HttpError(404, 'Board not found.');
+    if (!['owner', 'editor'].includes(board.role))
+      throw new HttpError(403, 'Insufficient workspace permission.');
+    return send(response, 200, { archived });
   }
 
   const openMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/open$/);

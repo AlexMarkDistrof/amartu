@@ -330,6 +330,42 @@ try {
     { cookie: owner.cookie },
   );
   assert.ok(liveSnapshot.objects.some((object) => object.text === 'Durable via WebSocket'));
+  const archive = (cookie, archived, status = 200) =>
+    request(`/api/boards/${board.id}/archive`, {
+      cookie,
+      method: 'PATCH',
+      body: { archived },
+      status,
+    });
+  await archive(viewer.cookie, true, 403);
+  await archive(owner.cookie, true);
+  await archive(owner.cookie, true);
+  assert.equal(await listedBoard(owner.cookie), undefined);
+  await openBoard(owner.cookie, 404);
+  await request(coverPath, { cookie: owner.cookie, status: 404 });
+  const archivePath = `/api/boards?workspaceId=${workspaceId}&archived=1`;
+  await request(archivePath, { cookie: viewer.cookie, status: 403 });
+  const archived = await request(archivePath, { cookie: owner.cookie });
+  assert.equal(archived.boards[0].id, board.id);
+  assert.ok(archived.boards[0].archivedAt);
+  await archive(owner.cookie, false);
+  await openBoard(owner.cookie);
+  assert.equal((await listedBoard(owner.cookie)).archivedAt, null);
+  const restoredSnapshot = await request(
+    `/api/boards/${board.id}/snapshots/${savedSnapshot.snapshot.id}`,
+    {
+      cookie: owner.cookie,
+    },
+  );
+  assert.deepEqual(restoredSnapshot.objects, liveSnapshot.objects);
+  const audit = await pool.query(
+    "SELECT action FROM audit_events WHERE entity_id = $1 AND action IN ('board.archived', 'board.restored') ORDER BY created_at",
+    [board.id],
+  );
+  assert.deepEqual(
+    audit.rows.map((row) => row.action),
+    ['board.archived', 'board.restored'],
+  );
   console.log(
     'PASS PostgreSQL migrations, sessions, workspace roles, last-owner protection and Yjs recovery',
   );

@@ -11,7 +11,7 @@ export function RenameBoardDialog({
   boardId: string;
   title: string;
   onClose: () => void;
-  onSaved: (title: string) => void;
+  onSaved: (title: string, updatedAt: string | undefined) => void;
 }) {
   const titleId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -34,7 +34,7 @@ export function RenameBoardDialog({
         method: 'PATCH',
         body: JSON.stringify({ title: nextTitle }),
       });
-      onSaved(board.title);
+      onSaved(board.title, board.updatedAt);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Не удалось переименовать доску.');
       setBusy(false);

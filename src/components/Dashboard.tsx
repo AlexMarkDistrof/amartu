@@ -16,14 +16,17 @@ import {
   ArrowRight,
   Star,
   Clock3,
+  Archive,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { ThemePicker, ThemeGallery } from './ThemePicker';
 import { BoardPreview } from './BoardPreview';
-import { BoardCard } from './BoardCard';
+import { BoardCard, type BoardCardAction } from './BoardCard';
+import { RenameBoardDialog } from './RenameBoardDialog';
+import { ArchiveBoardDialog } from './ArchiveBoardDialog';
 
 const RECENT_BOARD_LIMIT = 20;
-type BoardListMode = 'all' | 'favorites' | 'recent';
+type BoardListMode = 'all' | 'favorites' | 'recent' | 'archive';
 
 export default function Dashboard() {
   const [user, setUser] = useState<Account | null>(null);
@@ -41,9 +44,15 @@ export default function Dashboard() {
   const [query, setQuery] = useState('');
   const [boardsLoading, setBoardsLoading] = useState(false);
   const [listMode, setListMode] = useState<BoardListMode>('all');
+  const [boardAction, setBoardAction] = useState<{
+    board: BoardListItem;
+    action: BoardCardAction;
+  } | null>(null);
+  const archiveList = listMode === 'archive';
   const [pendingFavorites, setPendingFavorites] = useState<ReadonlySet<string>>(new Set());
   const favoriteFilter = useRef<HTMLButtonElement>(null);
   const recentFilter = useRef<HTMLButtonElement>(null);
+  const archiveFilter = useRef<HTMLButtonElement>(null);
   const favoriteRequests = useRef(
     new Map<string, { workspaceId: string; result: Promise<{ favorite: boolean }> }>(),
   );
@@ -92,7 +101,7 @@ export default function Dashboard() {
       .then(async () => {
         if (controller.signal.aborted) return;
         const data = await api<{ boards: BoardListItem[] }>(
-          `/api/boards?workspaceId=${encodeURIComponent(workspaceId)}`,
+          `/api/boards?workspaceId=${encodeURIComponent(workspaceId)}${archiveList ? '&archived=1' : ''}`,
           { signal: controller.signal },
         );
         if (!controller.signal.aborted) setBoards(data.boards);
@@ -104,7 +113,7 @@ export default function Dashboard() {
         if (!controller.signal.aborted) setBoardsLoading(false);
       });
     return () => controller.abort();
-  }, [workspaceId]);
+  }, [workspaceId, archiveList]);
 
   async function toggleFavorite(board: BoardListItem, trigger: HTMLButtonElement) {
     if (favoriteRequests.current.has(board.id)) return;
@@ -212,7 +221,9 @@ export default function Dashboard() {
 
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const canEdit = workspace && ['owner', 'editor'].includes(workspace.role);
-  const workspaceBoards = boards.filter((board) => board.workspaceId === workspaceId);
+  const workspaceBoards = boards.filter(
+    (board) => board.workspaceId === workspaceId && Boolean(board.archivedAt) === archiveList,
+  );
   let listedBoards = workspaceBoards;
   if (listMode === 'favorites') listedBoards = workspaceBoards.filter((board) => board.favorite);
   if (listMode === 'recent') {
@@ -226,7 +237,21 @@ export default function Dashboard() {
     board.title.toLocaleLowerCase().includes(search),
   );
   const filteredListEmpty = listMode !== 'all' && listedBoards.length === 0;
-  const listTitle = { all: 'Все доски', favorites: 'Избранные доски', recent: 'Недавние доски' };
+  const listTitle = {
+    all: 'Все доски',
+    favorites: 'Избранные доски',
+    recent: 'Недавние доски',
+    archive: 'Архив досок',
+  };
+  const emptyList = {
+    all: null,
+    recent: [
+      'Недавних досок пока нет',
+      'Откройте доску в этом пространстве, чтобы она появилась здесь.',
+    ],
+    favorites: ['В избранном пока пусто', 'Отметьте нужную доску звёздочкой в общем списке.'],
+    archive: ['Архив пока пуст', 'Удалённые доски появляются здесь.'],
+  }[listMode];
 
   function toggleListMode(mode: Exclude<BoardListMode, 'all'>) {
     setListMode((current) => (current === mode ? 'all' : mode));
@@ -354,6 +379,7 @@ export default function Dashboard() {
               type="button"
               onClick={() => {
                 setWorkspaceId(item.id);
+                if (archiveList && !['owner', 'editor'].includes(item.role)) setListMode('all');
                 setView('boards');
                 setCreatingBoard(false);
               }}
@@ -400,7 +426,8 @@ export default function Dashboard() {
         </div>
         <nav className="workspace-navigation" aria-label="Навигация рабочего пространства">
           <button className={view === 'boards' ? 'selected' : ''} onClick={() => setView('boards')}>
-            <LayoutGrid size={17} /> Мои доски {workspace && <small>{boards.length}</small>}
+            <LayoutGrid size={17} /> Мои доски{' '}
+            {workspace && !archiveList && <small>{boards.length}</small>}
           </button>
           <button
             className={view === 'members' ? 'selected' : ''}
@@ -525,6 +552,17 @@ export default function Dashboard() {
                     >
                       <Clock3 size={15} aria-hidden="true" /> Недавние
                     </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        ref={archiveFilter}
+                        className="board-list-filter"
+                        aria-pressed={archiveList}
+                        onClick={() => toggleListMode('archive')}
+                      >
+                        <Archive size={15} aria-hidden="true" /> Архив
+                      </button>
+                    )}
                     <label className="board-search">
                       <Search size={15} aria-hidden="true" />
                       <input
@@ -550,6 +588,7 @@ export default function Dashboard() {
                       showLastOpened={listMode === 'recent'}
                       favoritePending={pendingFavorites.has(board.id)}
                       onToggleFavorite={(trigger) => void toggleFavorite(board, trigger)}
+                      onManage={canEdit ? (action) => setBoardAction({ action, board }) : undefined}
                     />
                   ))}
                 </div>
@@ -558,10 +597,8 @@ export default function Dashboard() {
                 <div className="workspace-empty">
                   <Layers3 size={38} />
                   <h2>
-                    {filteredListEmpty
-                      ? listMode === 'recent'
-                        ? 'Недавних досок пока нет'
-                        : 'В избранном пока пусто'
+                    {filteredListEmpty && emptyList
+                      ? emptyList[0]
                       : search
                         ? 'Такой доски пока нет'
                         : workspace
@@ -569,10 +606,8 @@ export default function Dashboard() {
                           : 'Создайте своё пространство'}
                   </h2>
                   <p>
-                    {filteredListEmpty
-                      ? listMode === 'recent'
-                        ? 'Откройте доску в этом пространстве, чтобы она появилась здесь.'
-                        : 'Отметьте нужную доску звёздочкой в общем списке.'
+                    {filteredListEmpty && emptyList
+                      ? emptyList[1]
                       : search
                         ? 'Попробуйте другое название.'
                         : workspace
@@ -586,8 +621,13 @@ export default function Dashboard() {
                       onClick={() => {
                         setListMode('all');
                         setQuery('');
-                        const filter = listMode === 'recent' ? recentFilter : favoriteFilter;
-                        filter.current?.focus();
+                        const filter = {
+                          recent: recentFilter,
+                          favorites: favoriteFilter,
+                          archive: archiveFilter,
+                          all: null,
+                        }[listMode];
+                        filter?.current?.focus();
                       }}
                     >
                       Показать все доски
@@ -607,6 +647,42 @@ export default function Dashboard() {
                   )}
                 </div>
               )}
+              {boardAction &&
+                (boardAction.action === 'rename' ? (
+                  <RenameBoardDialog
+                    boardId={boardAction.board.id}
+                    title={boardAction.board.title}
+                    onClose={() => setBoardAction(null)}
+                    onSaved={(title, updatedAt) => {
+                      setBoards((current) =>
+                        current
+                          .map((board) =>
+                            board.id === boardAction.board.id
+                              ? { ...board, title, updatedAt }
+                              : board,
+                          )
+                          .sort(
+                            (a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? ''),
+                          ),
+                      );
+                      setBoardAction(null);
+                    }}
+                  />
+                ) : (
+                  <ArchiveBoardDialog
+                    boardId={boardAction.board.id}
+                    title={boardAction.board.title}
+                    archive={boardAction.action === 'archive'}
+                    onClose={() => setBoardAction(null)}
+                    onSaved={() => {
+                      setBoards((current) =>
+                        current.filter((board) => board.id !== boardAction.board.id),
+                      );
+                      setBoardAction(null);
+                      requestAnimationFrame(() => archiveFilter.current?.focus());
+                    }}
+                  />
+                ))}
               <section className="workspace-tip">
                 <span className="tip-icon">
                   <Layers3 size={21} />

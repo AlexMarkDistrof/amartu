@@ -13,6 +13,8 @@
   --accent: #b8a6ff;
   --on-accent: #14121d;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --scrollbar-thumb: color-mix(in srgb, var(--accent) 44%, var(--border));
+  --scrollbar-track: var(--bg);
   font-family:
     Inter,
     -apple-system,
@@ -22,6 +24,24 @@
   color-scheme: dark;
   scroll-behavior: smooth;
   scroll-padding-top: 100px;
+}
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+@supports not (scrollbar-color: red blue) {
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid var(--scrollbar-track);
+    border-radius: 8px;
+  }
 }
 * {
   box-sizing: border-box;
@@ -1480,6 +1500,41 @@ a {
   cursor: wait;
   opacity: 0.65;
 }
+.board-card-actions {
+  right: 50px;
+}
+.board-actions-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  width: min(192px, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 8px 24px #00000030;
+}
+.board-actions-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+}
+.board-actions-menu button:hover,
+.board-actions-menu button:focus-visible {
+  background: var(--accent-soft);
+  outline-offset: -2px;
+}
+.board-actions-menu .board-action-danger {
+  color: var(--danger, #f0a8a8);
+}
+:root:is([data-theme='pearl'], [data-theme='sage'], [data-theme='sand']) .board-action-danger {
+  color: #a02e2e;
+}
 .board-thumbnail {
   height: 155px;
   background-color: var(--canvas);
@@ -1753,6 +1808,9 @@ a {
   .board-favorite {
     width: 44px;
     height: 44px;
+  }
+  .board-card-actions {
+    right: 58px;
   }
 }
 .editor-shell .shadow-xl,

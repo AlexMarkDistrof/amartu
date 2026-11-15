@@ -16,6 +16,17 @@ export interface Board {
   title: string;
   updatedAt?: string;
   role?: string;
+  archivedAt?: string | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly serverMessage: string,
+  ) {
+    super(message);
+  }
 }
 export interface BoardListItem extends Board {
   favorite: boolean;
@@ -61,7 +72,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
         'Слишком много попыток. Подождите минуту и попробуйте снова.',
       'Internal server error.': 'Сервер не смог выполнить действие. Попробуйте ещё раз.',
     };
-    throw new Error(messages[data.error] || data.error || 'Не удалось выполнить запрос.');
+    const message = typeof data.error === 'string' ? data.error : '';
+    throw new ApiError(
+      messages[message] || message || 'Не удалось выполнить запрос.',
+      response.status,
+      message,
+    );
   }
   return data as T;
 }

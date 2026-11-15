@@ -1,13 +1,15 @@
 import { Check, Copy, Download, Upload, ArrowLeft, History, Pencil } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { syncConfig } from '../lib/config';
-import { objectsMap, ydoc, undoManager } from '../lib/yjs';
+import { getSaveStatus, objectsMap, ydoc, undoManager } from '../lib/yjs';
 import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib/board-file.js';
 import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
 import { BoardHistory } from './BoardHistory';
 import { ThemePicker } from './ThemePicker';
 import { RenameBoardDialog } from './RenameBoardDialog';
+import { ArchiveBoardDialog } from './ArchiveBoardDialog';
+import { BoardActions, useBoardActions } from './BoardActions';
 
 export function BoardHeader({
   readOnly = false,
@@ -23,11 +25,14 @@ export function BoardHeader({
   const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
   const { boardId } = syncConfig;
   const canRename = syncConfig.managed && !readOnly && onTitleChanged;
+  const boardMenu = useBoardActions();
+  const dashboardUrl = `/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`;
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
@@ -94,10 +99,10 @@ export function BoardHeader({
   };
 
   return (
-    <div className="editor-header">
+    <div className="editor-header" onContextMenu={canRename ? boardMenu.openContext : undefined}>
       <a
         className="board-back"
-        href={`/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`}
+        href={dashboardUrl}
         aria-label="Выйти из доски к списку досок"
         title="Вернуться к доскам"
       >
@@ -131,6 +136,31 @@ export function BoardHeader({
             canRename(nextTitle);
             setRenameOpen(false);
           }}
+        />
+      )}
+      {canRename && (
+        <BoardActions
+          menu={boardMenu}
+          title={title}
+          className="header-text-button header-board-actions"
+          actions={[
+            { label: 'Переименовать', run: () => setRenameOpen(true) },
+            { label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) },
+          ]}
+        />
+      )}
+      {archiveOpen && canRename && (
+        <ArchiveBoardDialog
+          boardId={boardId}
+          title={title}
+          archive
+          checkBeforeSaving={() =>
+            getSaveStatus() === 'saved'
+              ? undefined
+              : 'Дождитесь сохранения холста на сервере и повторите действие.'
+          }
+          onClose={() => setArchiveOpen(false)}
+          onSaved={() => window.location.replace(dashboardUrl)}
         />
       )}
       <input

@@ -404,6 +404,90 @@ test('recent boards follow personal opening order, including direct links', asyn
   await expect(page.getByRole('heading', { name: 'В избранном пока пусто' })).toBeVisible();
 });
 
+test('create and reopen a board when the API lacks the open route', async ({ page, app }) => {
+  const suffix = randomUUID();
+  await register(page, app, `compat-${suffix}@example.test`, 'Автор');
+  await page.route('**/api/boards/*/open', (route) =>
+    route.fulfill({
+      status: 404,
+      headers: {
+        'access-control-allow-origin': app.origin,
+        'access-control-allow-credentials': 'true',
+      },
+      json: { error: 'Route not found.' },
+    }),
+  );
+  await createBoard(page, suffix, 'Совместимый запуск');
+  await page.reload();
+  await expectSaved(page);
+  await expect(page.getByTitle('Совместимый запуск', { exact: true })).toBeVisible();
+});
+
+test('manage boards from the context menu on cards and inside the editor', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `archive-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'До переименования');
+  const boardUrl = page.url();
+  const back = page.getByRole('link', { name: 'Выйти из доски к списку досок' });
+  const menu = page.getByRole('menu', { name: 'Действия с доской' });
+  const openMenu = async (target) => {
+    await target.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+  };
+  await page.keyboard.press('KeyN');
+  await page.mouse.click(320, 350);
+  await expectSaved(page);
+  await back.click();
+  await openMenu(page.getByRole('link', { name: /До переименования/ }));
+  await menu.getByRole('menuitem', { name: 'Переименовать' }).press('Enter');
+  const name = page.getByRole('textbox', { name: 'Название доски' });
+  await name.fill('Рабочий план');
+  await name.press('Enter');
+  const card = page.getByRole('link', { name: /Рабочий план/ });
+  await expect(card).toBeVisible();
+  await openMenu(card);
+  await menu.getByRole('menuitem', { name: 'Удалить доску' }).click();
+  await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(card).toBeVisible();
+  await card.click();
+  await expectSaved(page);
+  await openMenu(page.getByTitle('Рабочий план', { exact: true }));
+  await menu.getByRole('menuitem', { name: 'Удалить доску' }).click();
+  await page.getByRole('button', { name: 'Удалить в архив' }).click();
+  await expect(page.getByRole('heading', { name: 'Место для первой идеи' })).toBeVisible();
+
+  await page.goto(boardUrl);
+  await expect(page.getByRole('heading', { name: 'Не удалось открыть доску' })).toBeVisible();
+  await page.getByRole('link', { name: 'Войти или выбрать доску' }).click();
+  const archive = page.getByRole('button', { name: 'Архив', exact: true });
+  await archive.click();
+  await page.getByRole('button', { name: /Действия с доской «Рабочий план»/ }).click();
+  await menu.getByRole('menuitem', { name: 'Восстановить доску' }).click();
+  await page.getByRole('button', { name: 'Восстановить', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Архив пока пуст' })).toBeVisible();
+  await archive.click();
+  await card.click();
+  await expectSaved(page);
+  expect(page.url()).toBe(boardUrl);
+  expect((await exportObjects(page))[0]).toMatchObject({ type: 'sticky', x: 320, y: 350 });
+});
+
+test('scrollbar colors follow the selected theme', async ({ page, app }) => {
+  await page.addInitScript((config) => (window.__AMARTU_CONFIG__ = config), app.config);
+  await page.goto(app.origin);
+  const root = page.locator('html');
+  const colors = () => root.evaluate((element) => getComputedStyle(element).scrollbarColor);
+  const graphite = await colors();
+  await page.getByRole('button', { name: 'Оформление', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Жемчуг', exact: true }).click();
+  await expect(root).toHaveAttribute('data-theme', 'pearl');
+  expect(graphite).not.toBe('auto');
+  expect(await colors()).not.toBe(graphite);
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

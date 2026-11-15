@@ -1,7 +1,7 @@
 // #ENG Import the canvas only after the server confirms access in managed mode.
 // #RU В managed-режиме загружаем Canvas после подтверждения доступа сервером.
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { api, type Board } from '../lib/api';
+import { api, ApiError, type Board } from '../lib/api';
 import { syncConfig } from '../lib/config';
 
 const App = lazy(() => import('../App'));
@@ -12,10 +12,20 @@ export default function BoardGate() {
   useEffect(() => {
     if (!syncConfig.managed) return;
     const controller = new AbortController();
-    api<{ board: Board }>(`/api/boards/${encodeURIComponent(syncConfig.boardId)}/open`, {
+    const path = `/api/boards/${encodeURIComponent(syncConfig.boardId)}`;
+    api<{ board: Board }>(`${path}/open`, {
       method: 'POST',
       signal: controller.signal,
     })
+      .catch((error: unknown) => {
+        if (
+          error instanceof ApiError &&
+          error.status === 404 &&
+          error.serverMessage === 'Route not found.'
+        )
+          return api<{ board: Board }>(path, { signal: controller.signal });
+        throw error;
+      })
       .then((data) => setBoard(data.board))
       .catch((error) => {
         if (!controller.signal.aborted) setError(error.message);

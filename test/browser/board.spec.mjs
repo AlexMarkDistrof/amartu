@@ -117,6 +117,72 @@ test('create, format, undo, redo and reconnect a shared board', async ({ page, b
   }
 });
 
+test('update board permissions in an open tab after the owner changes a role', async ({
+  page,
+  browser,
+  app,
+}) => {
+  const suffix = randomUUID();
+  const title = 'Доска с обновлением прав';
+  const email = `colleague-${suffix}@example.test`;
+  const colleagueContext = await browser.newContext();
+  try {
+    const colleague = await colleagueContext.newPage();
+    await register(colleague, app, email, 'Коллега');
+    await register(page, app, `owner-${suffix}@example.test`, 'Автор');
+    await createBoard(page, suffix, title);
+    const boardUrl = page.url();
+    await page.getByRole('link', { name: 'Выйти из доски к списку досок' }).click();
+    await page.getByRole('button', { name: 'Участники', exact: true }).click();
+    async function setRole(role, label) {
+      await page.getByLabel('Email участника').fill(email);
+      await page.getByLabel('Роль участника').selectOption(role);
+      await page.getByRole('button', { name: 'Сохранить роль' }).click();
+      await expect(page.getByText(`Коллега · ${email}`).locator('..')).toContainText(label);
+    }
+    await setRole('editor', 'Редактор');
+    await colleague.goto(boardUrl);
+    await expectSaved(colleague);
+    await colleague.getByRole('button', { name: 'Стикер', exact: true }).click();
+    await colleague.mouse.click(350, 350);
+    await expectSaved(colleague);
+    await expect.poll(async () => (await exportObjects(colleague)).length).toBe(1);
+
+    const navigations = [];
+    colleague.on('framenavigated', (frame) => {
+      if (frame === colleague.mainFrame()) navigations.push(frame.url());
+    });
+    await setRole('viewer', 'Читатель');
+    await expect(colleague.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(colleague.getByRole('button', { name: 'Стикер', exact: true })).toHaveCount(0);
+    await colleague.getByRole('button', { name: 'Комментарии', exact: true }).click();
+    await expect(colleague.getByLabel('Новый комментарий')).toHaveCount(0);
+
+    const ownerBoard = await page.context().newPage();
+    await ownerBoard.addInitScript((config) => (window.__AMARTU_CONFIG__ = config), app.config);
+    await ownerBoard.goto(boardUrl);
+    await expectSaved(ownerBoard);
+    await ownerBoard.getByRole('button', { name: 'Стикер', exact: true }).click();
+    await ownerBoard.mouse.click(600, 350);
+    await expectSaved(ownerBoard);
+    await expect.poll(async () => (await exportObjects(colleague)).length).toBe(2);
+
+    await setRole('commenter', 'Комментатор');
+    await expect(colleague.getByLabel('Новый комментарий')).toBeVisible();
+    await expect(colleague.getByRole('button', { name: 'Стикер', exact: true })).toHaveCount(0);
+    await colleague.getByRole('button', { name: 'Закрыть комментарии' }).click();
+    await setRole('editor', 'Редактор');
+    await expectSaved(colleague);
+    await colleague.getByRole('button', { name: 'Стикер', exact: true }).click();
+    await colleague.mouse.click(850, 350);
+    await expectSaved(colleague);
+    await expect.poll(async () => (await exportObjects(ownerBoard)).length).toBe(3);
+    expect(navigations).toEqual([]);
+  } finally {
+    await colleagueContext.close();
+  }
+});
+
 test('drag a selection with a frame and connector, then undo and redo it as one step', async ({
   page,
   app,

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { TextEditor } from './components/TextEditor';
@@ -12,29 +12,53 @@ import { BoardHeader } from './components/BoardHeader';
 import { CommentsPanel } from './components/CommentsPanel';
 import { syncConfig } from './lib/config';
 import { Sparkles } from 'lucide-react';
-import { awareness } from './lib/yjs';
+import { awareness, getBoardRole, subscribeToBoardRole } from './lib/yjs';
 import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
 
 function App({
-  readOnly = false,
   title,
   workspaceId,
   role = 'editor',
   onTitleChanged,
 }: {
-  readOnly?: boolean;
   title?: string;
   workspaceId?: string;
   role?: string;
   onTitleChanged?: (title: string) => void;
 }) {
-  const { contextMenu, setContextMenu, libraryMode, setLibraryMode } = useCanvasStore();
+  const { contextMenu, setContextMenu, libraryMode, setLibraryMode, setEditingId } =
+    useCanvasStore();
+  const liveRole = useSyncExternalStore(subscribeToBoardRole, getBoardRole);
+  const currentRole = liveRole === undefined ? role : liveRole;
+  const readOnly = currentRole !== 'owner' && currentRole !== 'editor';
 
   useEffect(() => {
     const user = getLocalUser();
     awareness.setLocalStateField('user', user);
   }, []);
+
+  useEffect(() => {
+    if (!readOnly) return;
+    setContextMenu(null);
+    setLibraryMode(null);
+    setEditingId(null);
+  }, [readOnly, setContextMenu, setLibraryMode, setEditingId]);
+
+  if (currentRole === null)
+    return (
+      <main className="app-loading">
+        <section className="auth-form-card">
+          <h1 className="mb-4 text-xl font-semibold">Доска недоступна</h1>
+          <p role="alert" className="mb-6">
+            Доступ к доске закрыт или сессия истекла.
+          </p>
+          <a href="/?dashboard=1" className="button-primary">
+            Войти или выбрать доску
+          </a>
+        </section>
+      </main>
+    );
 
   return (
     <div className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none">
@@ -56,7 +80,7 @@ function App({
           Здесь будет помощник<small>Чат появится в будущем обновлении</small>
         </span>
       </aside>
-      {syncConfig.managed && <CommentsPanel role={role} />}
+      {syncConfig.managed && <CommentsPanel role={currentRole} />}
 
       {!readOnly && contextMenu && (
         <ContextMenu

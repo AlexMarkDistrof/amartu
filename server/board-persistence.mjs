@@ -2,6 +2,7 @@
 // #RU Комната загружается один раз, записи в PostgreSQL выполняются последовательно.
 import { Y } from './yjs.mjs';
 import { randomUUID } from 'node:crypto';
+import { canEditBoard, getBoardAccess } from './session-user.mjs';
 
 export async function loadBoardDocument(pool, document, boardId, throughId = null) {
   const snapshot = await pool.query(
@@ -37,27 +38,6 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
       state.ready = (async () => {
         const document = getDocument(boardId);
         state.lastId = await loadBoardDocument(pool, document, boardId);
-        document.on('update', (update) => {
-          if (state.error || state.discarded) return;
-          const buffer = Buffer.from(update);
-          state.pending = state.pending
-            .then(async () => {
-              if (state.error || state.discarded) return;
-              const result = await pool.query(
-                `WITH saved AS (
-                INSERT INTO board_updates (board_id, update_data) VALUES ($1, $2) RETURNING id, board_id
-              ), touched AS (UPDATE boards SET updated_at = NOW() FROM saved WHERE boards.id = saved.board_id)
-              SELECT id FROM saved`,
-                [boardId, buffer],
-              );
-              state.lastId = String(result.rows[0].id);
-            })
-            .catch((error) => {
-              if (state.discarded) return;
-              state.error = error;
-              onFailure(boardId, error);
-            });
-        });
         return document;
       })();
       rooms.set(boardId, state);
@@ -81,31 +61,81 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
     if (state.error) throw state.error;
   }
 
-  async function snapshot(boardId, title, userId) {
-    await load(boardId);
+  async function write(boardId, sessionHash, operation) {
+    const document = await load(boardId);
     const state = rooms.get(boardId);
     if (!state) throw new Error('Board deleted');
-    // #ENG Capture bytes before queueing the snapshot, keeping its journal boundary exact.
-    // #RU Фиксируем байты до постановки снимка в очередь, сохраняя точную границу журнала.
-    const bytes = Buffer.from(Y.encodeStateAsUpdate(await state.ready));
-    const id = randomUUID();
-    const operation = state.pending.then(async () => {
+    const pending = state.pending.then(async () => {
       if (state.discarded) throw new Error('Board deleted');
       if (state.error) throw state.error;
-      const result = await pool.query(
-        'INSERT INTO board_snapshots (id, board_id, title, snapshot_data, last_update_id, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, title, created_at',
-        [id, boardId, title, bytes, state.lastId, userId],
-      );
-      return result.rows[0];
+      const client = await pool.connect();
+      const context = {
+        document,
+        client,
+        access: null,
+        lastId: state.lastId,
+        documentChanged: false,
+      };
+      let failure;
+      try {
+        await client.query('BEGIN');
+        // #ENG Keep these row locks until the authorized write commits.
+        // #RU Держим блокировки строк до фиксации разрешённой записи.
+        context.access = await getBoardAccess(sessionHash, boardId, client, true);
+        const result = canEditBoard(context.access) ? await operation(context) : undefined;
+        await client.query('COMMIT');
+        state.lastId = context.lastId;
+        return { access: context.access, result };
+      } catch (error) {
+        failure = error;
+        await client.query('ROLLBACK').catch(() => {});
+        if (context.documentChanged && !state.discarded) {
+          state.error = error;
+          onFailure(boardId, error);
+        }
+        throw error;
+      } finally {
+        client.release(failure);
+      }
     });
-    state.pending = operation
-      .then(() => undefined)
-      .catch((error) => {
-        if (state.discarded) return;
-        state.error = error;
-        onFailure(boardId, error);
-      });
-    return operation;
+    state.pending = pending.catch(() => {});
+    return pending;
+  }
+
+  function update(boardId, sessionHash, apply) {
+    return write(boardId, sessionHash, async (context) => {
+      const { document, client } = context;
+      const updates = [];
+      const collect = (update) => updates.push(update);
+      document.on('update', collect);
+      try {
+        apply(document);
+      } finally {
+        document.off('update', collect);
+        context.documentChanged = updates.length > 0;
+      }
+      if (!updates.length) return;
+      const bytes = Buffer.from(updates.length === 1 ? updates[0] : Y.mergeUpdates(updates));
+      const { rows } = await client.query(
+        `WITH saved AS (
+           INSERT INTO board_updates (board_id, update_data) VALUES ($1, $2) RETURNING id, board_id
+         ), touched AS (UPDATE boards SET updated_at = NOW() FROM saved WHERE boards.id = saved.board_id)
+         SELECT id FROM saved`,
+        [boardId, bytes],
+      );
+      context.lastId = String(rows[0].id);
+    });
+  }
+
+  function snapshot(boardId, sessionHash, title) {
+    return write(boardId, sessionHash, async ({ document, client, access, lastId }) => {
+      const bytes = Buffer.from(Y.encodeStateAsUpdate(document));
+      const { rows } = await client.query(
+        'INSERT INTO board_snapshots (id, board_id, title, snapshot_data, last_update_id, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, title, created_at',
+        [randomUUID(), boardId, title, bytes, lastId, access.userId],
+      );
+      return rows[0];
+    });
   }
 
   async function flush() {
@@ -122,5 +152,5 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
     rooms.delete(boardId);
   }
 
-  return { load, flush, flushBoard, snapshot, discard };
+  return { load, update, flush, flushBoard, snapshot, discard };
 }

@@ -29,6 +29,7 @@ let revision = 0;
 let savedRevision = -1;
 let requestId = 0;
 let saveInFlight = false;
+let needsWriteSync = false;
 const saveListeners = new Set<() => void>();
 const requests = new Map<
   number,
@@ -50,6 +51,17 @@ export const subscribeToSaveStatus = (listener: () => void) => {
   };
 };
 
+let boardRole: string | null | undefined;
+const boardRoleListeners = new Set<() => void>();
+export const getBoardRole = () => boardRole;
+export const subscribeToBoardRole = (listener: () => void) => {
+  boardRoleListeners.add(listener);
+  return () => {
+    boardRoleListeners.delete(listener);
+  };
+};
+const canSave = () => boardRole === undefined || boardRole === 'owner' || boardRole === 'editor';
+
 function storageRequest(action: 'save' | 'snapshot', title?: string): Promise<any> {
   if (!syncConfig.managed || !provider.wsconnected || !provider.synced)
     return Promise.reject(new Error('Нет подключения к хранилищу.'));
@@ -66,6 +78,19 @@ function storageRequest(action: 'save' | 'snapshot', title?: string): Promise<an
 
 provider.messageHandlers[STORAGE_MESSAGE] = (_encoder, decoder) => {
   const response = readStoragePayload(decoder);
+  if (Object.prototype.hasOwnProperty.call(response, 'role')) {
+    const role = response.role;
+    if (role !== null && !['owner', 'editor', 'commenter', 'viewer'].includes(role)) return;
+    boardRole = role;
+    boardRoleListeners.forEach((listener) => listener());
+    if (role === null) provider.disconnect();
+    else if (canSave()) void confirmSave();
+    else {
+      needsWriteSync ||= revision > Math.max(0, savedRevision);
+      setSaveStatus('readonly');
+    }
+    return;
+  }
   const pending = requests.get(response.id);
   if (!pending) return;
   clearTimeout(pending.timer);
@@ -76,6 +101,11 @@ provider.messageHandlers[STORAGE_MESSAGE] = (_encoder, decoder) => {
 
 async function confirmSave() {
   if (!syncConfig.managed || saveInFlight || !provider.synced || !provider.wsconnected) return;
+  if (!canSave()) return;
+  if (needsWriteSync) {
+    setSaveStatus('error');
+    return;
+  }
   saveInFlight = true;
   const sentRevision = revision;
   setSaveStatus('saving');
@@ -100,13 +130,15 @@ async function confirmSave() {
 ydoc.on('update', (_update: Uint8Array, origin: unknown) => {
   if (origin === provider) return;
   revision += 1;
-  if (syncConfig.managed) {
+  if (syncConfig.managed && canSave()) {
     setSaveStatus('saving');
     queueMicrotask(() => void confirmSave());
   }
 });
 provider.on('sync', (synced: boolean) => {
-  if (synced) void confirmSave();
+  if (!synced || !canSave()) return;
+  needsWriteSync = false;
+  void confirmSave();
 });
 provider.on('status', ({ status }: { status: string }) => {
   if (status !== 'disconnected') return;

@@ -5,6 +5,7 @@ import { connectorPoints } from '../src/lib/connectors.js';
 import { visibleMindMapNodes } from '../src/lib/mind-map.js';
 import { cardsByColumn } from '../src/lib/kanban.js';
 import { projectBoardObject } from '../src/lib/structured-board.js';
+import { TABLE_PREVIEW_COLUMNS, TABLE_PREVIEW_ROWS } from '../src/lib/board-table.js';
 
 const MAX_COVERS = 64;
 const MAX_OBJECTS = 120;
@@ -62,6 +63,18 @@ async function renderData(pool, boardId, revision) {
         return {
           ...object,
           kanban: { columns, cards: columns.flatMap(({ id }) => items.get(id).slice(0, 3)) },
+        };
+      }
+      if (object.type === 'table') {
+        const { title, rows } = object.table;
+        return {
+          ...object,
+          table: {
+            title,
+            rows: rows
+              .slice(0, TABLE_PREVIEW_ROWS)
+              .map((row) => row.slice(0, TABLE_PREVIEW_COLUMNS)),
+          },
         };
       }
       if (object.type !== 'arrow') return object;

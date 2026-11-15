@@ -9,6 +9,7 @@ import {
   Keyboard,
   ImageDown,
   ImagePlus,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { syncConfig } from '../lib/config';
@@ -48,6 +49,9 @@ import {
 } from '../lib/board-keyboard';
 import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
 import { BoardImageExportDialog } from './BoardImageExportDialog';
+import { TableImportDialog } from './TableImportDialog';
+import { tableSize } from '../lib/board-table.js';
+import type { TableData } from '../types';
 
 export function BoardHeader({
   readOnly = false,
@@ -67,6 +71,7 @@ export function BoardHeader({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [imageExportOpen, setImageExportOpen] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
+  const [tableImportOpen, setTableImportOpen] = useState(false);
   const shortcuts = useBoardShortcuts();
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -236,6 +241,37 @@ export function BoardHeader({
     }
   }
 
+  function addTable(table: TableData) {
+    const role = getBoardRole();
+    if (readOnly || (role !== undefined && role !== 'owner' && role !== 'editor'))
+      throw new Error('Для импорта таблицы нужны права редактирования доски.');
+    const { scale, stagePos, select, setTool, setEditingId } = useCanvasStore.getState();
+    const { width, height } = tableSize(table);
+    const id = generateUUID();
+    let zIndex = 0;
+    for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex + 1);
+    undoManager.stopCapturing();
+    ydoc.transact(() =>
+      putBoardObject({
+        id,
+        type: 'table',
+        table,
+        zIndex,
+        color: '#eef2ff',
+        width,
+        height,
+        x: (window.innerWidth / 2 - stagePos.x) / scale - width / 2,
+        y: (window.innerHeight / 2 - stagePos.y) / scale - height / 2,
+      }),
+    );
+    undoManager.stopCapturing();
+    setEditingId(null);
+    setTool('select');
+    select([id]);
+    setTableImportOpen(false);
+    setMessage('Таблица добавлена на доску.');
+  }
+
   const copyBoardLink = async () => {
     const boardUrl = new URL(window.location.href);
     boardUrl.searchParams.set('board', boardId);
@@ -297,6 +333,7 @@ export function BoardHeader({
           className="header-text-button header-board-actions"
           actions={[
             { label: 'Переименовать', run: () => setRenameOpen(true) },
+            { label: 'Импорт таблицы', run: () => setTableImportOpen(true) },
             { label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) },
           ]}
         />
@@ -395,6 +432,21 @@ export function BoardHeader({
         >
           <Upload size={17} />
         </button>
+      )}
+      {!readOnly && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label="Импорт таблицы"
+          title="Импорт CSV или XLSX"
+          onClick={() => setTableImportOpen(true)}
+          className={`rounded-lg p-2 text-gray-500 hover:bg-gray-100 ${canRename ? 'max-[900px]:hidden' : ''}`}
+        >
+          <FileSpreadsheet size={17} aria-hidden="true" />
+        </button>
+      )}
+      {tableImportOpen && !readOnly && (
+        <TableImportDialog onClose={() => setTableImportOpen(false)} onImported={addTable} />
       )}
       {readOnly && <span className="text-xs text-gray-500">Просмотр</span>}
       <button

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
 import sharp from 'sharp';
 import { test } from './fixture.mjs';
+import { makeWorkbook } from '../xlsx-fixture.mjs';
 
 async function register(page, app, email, name) {
   await page.addInitScript((config) => (window.__AMARTU_CONFIG__ = config), app.config);
@@ -405,6 +406,162 @@ async function editText(page, x, y, text) {
   await editor.press('Enter');
   await expect(editor).toHaveCount(0);
 }
+
+test('import CSV as a collaborative table and show readers a read-only grid', async ({
+  page,
+  app,
+  browser,
+}) => {
+  const suffix = randomUUID();
+  const title = 'Таблицы команды';
+  await register(page, app, `csv-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, title);
+  const editorUrl = page.url();
+  const boardId = new URL(editorUrl).searchParams.get('board');
+
+  await page.getByRole('button', { name: 'Импорт таблицы' }).click();
+  const importDialog = page.getByRole('dialog', { name: 'Импорт таблицы' });
+  const contents = [
+    'Имя;Число;Заметка',
+    'Тест;=1+2;"<метка>; текст"',
+    ...Array.from({ length: 6 }, (_, i) => `Имя ${i};${i};описание`),
+    'Только в таблице;9;скрыто в превью',
+  ].join('\n');
+  await importDialog
+    .getByLabel('Файл CSV или XLSX')
+    .setInputFiles({ name: 'Расходы.csv', mimeType: 'text/csv', buffer: Buffer.from(contents) });
+  await importDialog.getByRole('button', { name: 'Добавить на доску' }).click();
+  await expect(page.getByRole('status').getByText('Таблица добавлена на доску.')).toBeVisible();
+  await expectSaved(page);
+  const [object] = await exportObjects(page);
+  expect(object.type).toBe('table');
+  expect(object.table.rows[1]).toEqual(['Тест', '=1+2', '<метка>; текст']);
+
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    const email = `csv-peer-${suffix}@example.test`;
+    await register(peer, app, email, 'Коллега');
+    const { board } = await (
+      await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+    ).json();
+    async function grant(role) {
+      const result = await page.request.post(
+        `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+        { headers: { origin: app.origin }, data: { email, role } },
+      );
+      expect(result.ok()).toBe(true);
+    }
+    const tableDialog = (tab) => tab.getByRole('dialog', { name: 'Расходы', exact: true });
+    const clickTable = (tab) => tab.mouse.click(object.x + 35, object.y + 50);
+
+    await grant('viewer');
+    await peer.goto(editorUrl);
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(peer.getByRole('button', { name: 'Импорт таблицы' })).toHaveCount(0);
+    await expect(async () => {
+      await clickTable(peer);
+      await expect(tableDialog(peer).getByText('=1+2', { exact: true })).toBeVisible({
+        timeout: 600,
+      });
+    }).toPass({ timeout: 12000 });
+    await expect(tableDialog(peer).getByRole('button', { name: 'Изменить B2' })).toHaveCount(0);
+    await tableDialog(peer).getByRole('button', { name: 'Закрыть таблицу' }).click();
+
+    await grant('editor');
+    await expectSaved(peer);
+    await clickTable(peer);
+    await peer.getByRole('button', { name: 'Открыть таблицу' }).click();
+    await page.getByRole('button', { name: 'Открыть таблицу' }).click();
+    const ownerEditor = tableDialog(page);
+    const peerEditor = tableDialog(peer);
+    await ownerEditor.getByRole('button', { name: 'Изменить B2' }).click();
+    await ownerEditor.getByLabel('Ячейка B2').fill('52');
+    await peerEditor.getByRole('button', { name: 'Изменить C2' }).click();
+    await peerEditor.getByLabel('Ячейка C2').fill('Проверено');
+    await Promise.all(
+      [ownerEditor, peerEditor].map((dialog) =>
+        dialog.getByRole('button', { name: 'Сохранить ячейку' }).click(),
+      ),
+    );
+    for (const dialog of [ownerEditor, peerEditor]) {
+      await expect(dialog.getByRole('button', { name: 'Изменить B2' })).toHaveText('52');
+      await expect(dialog.getByRole('button', { name: 'Изменить C2' })).toHaveText('Проверено');
+    }
+    await page.screenshot({ path: test.info().outputPath('table-editor.png') });
+  } finally {
+    await peerContext.close();
+  }
+
+  await page.getByRole('button', { name: 'Закрыть таблицу' }).click();
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  const [persisted] = await exportObjects(page);
+  expect(persisted.table.rows[1]).toEqual(['Тест', '52', 'Проверено']);
+  const cover = await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}/cover`);
+  expect((await cover.json()).objects[0].table.rows).toHaveLength(8);
+  await page.getByRole('button', { name: 'Экспорт изображения' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  await exportDialog.getByLabel('Формат').selectOption('svg');
+  const svg = (await downloadImage(page, exportDialog, 'SVG')).toString('utf8');
+  expect(svg).toContain('Проверено');
+  expect(svg).not.toContain('Только в таблице');
+});
+
+test('choose a visible XLSX sheet, reject invalid files, and undo the complete import', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `xlsx-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Импорт XLSX');
+  await page.getByRole('button', { name: 'Импорт таблицы' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Импорт таблицы' });
+  const input = dialog.getByLabel('Файл CSV или XLSX');
+  const add = dialog.getByRole('button', { name: 'Добавить на доску' });
+  const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  await input.setInputFiles({
+    name: 'too-large.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.alloc(2 * 1024 * 1024 + 1),
+  });
+  await expect(dialog.getByRole('alert')).toContainText('2 МиБ');
+  await expect(add).toBeDisabled();
+  const unsafe = await makeWorkbook({ 'xl/workbook.xml': '<!DOCTYPE workbook><workbook/>' });
+  await input.setInputFiles({ name: 'invalid.xlsx', mimeType, buffer: Buffer.from(unsafe) });
+  await expect(dialog.getByRole('alert')).toContainText('DTD');
+  await expect(add).toBeDisabled();
+  await input.setInputFiles({
+    name: 'books.xlsx',
+    mimeType,
+    buffer: Buffer.from(await makeWorkbook()),
+  });
+  const sheets = dialog.getByLabel('Лист XLSX');
+  await expect(sheets.locator('option')).toHaveText(['Исходный', 'Отчёт']);
+  await sheets.selectOption({ label: 'Отчёт' });
+  await add.click();
+  await expect(page.getByRole('status').getByText('Таблица добавлена на доску.')).toBeVisible();
+  const [object] = await exportObjects(page);
+  expect(object.table).toMatchObject({
+    title: 'Отчёт',
+    rows: [
+      ['', 'Сумма', 'TRUE'],
+      ['', '', ''],
+      ['7', '=9+4', '<метка>\nстрока'],
+    ],
+  });
+  await page.keyboard.press('Control+z');
+  expect(await exportObjects(page)).toHaveLength(0);
+  await page.keyboard.press('Control+Shift+z');
+  expect((await exportObjects(page))[0].table).toEqual(object.table);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.getByRole('button', { name: 'Действия с доской «Импорт XLSX»' }).click();
+  const mobileImport = page.getByRole('menuitem', { name: 'Импорт таблицы' });
+  await expect(mobileImport).toBeInViewport({ ratio: 1 });
+  await mobileImport.click();
+  await expect(dialog).toBeVisible();
+});
 
 test('upload and export a board image with signed, board-scoped access', async ({
   page,

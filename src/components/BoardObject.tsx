@@ -7,6 +7,7 @@ import { objectTextColor } from '../lib/board-appearance';
 import { MindMapFigure } from './MindMapFigure';
 import { KanbanFigure } from './KanbanFigure';
 import { BoardImageFigure } from './BoardImageFigure';
+import { TableFigure } from './TableFigure';
 
 export function BoardObject({
   object: obj,
@@ -50,6 +51,7 @@ export function BoardObject({
     );
   }
   if (obj.type === 'kanban') return <KanbanFigure object={obj} accent={accent} />;
+  if (obj.type === 'table') return <TableFigure object={obj} accent={accent} />;
   if (obj.type === 'mindmap')
     return (
       <MindMapFigure

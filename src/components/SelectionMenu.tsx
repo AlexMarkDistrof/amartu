@@ -245,16 +245,16 @@ export function SelectionMenu() {
     transform: 'translateX(-50%)',
   };
 
-  if (obj.type === 'kanban') {
+  if (obj.type === 'kanban' || obj.type === 'table') {
     return (
       <button
         type="button"
         className="z-50 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 shadow-lg hover:bg-gray-100"
         style={menuStyle}
-        disabled={obj.isLocked}
+        disabled={obj.type === 'kanban' && obj.isLocked}
         onClick={() => setEditingId(obj.id)}
       >
-        Открыть Канбан
+        {obj.type === 'table' ? 'Открыть таблицу' : 'Открыть Канбан'}
       </button>
     );
   }

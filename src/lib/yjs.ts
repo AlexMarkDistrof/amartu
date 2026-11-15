@@ -13,6 +13,7 @@ import {
   type KanbanAction,
 } from './kanban.js';
 import { projectBoardObject } from './structured-board.js';
+import { TABLES_KEY, readTable, tableSize, validateTable, writeTable } from './board-table.js';
 import {
   changeMindMap,
   createMindMapNode,
@@ -30,7 +31,8 @@ export const provider = new WebsocketProvider(syncConfig.websocketUrl, syncConfi
 export const objectsMap = ydoc.getMap<CanvasObject>('objects');
 export const mindMaps = ydoc.getMap<Y.Map<Y.Map<unknown>>>(MIND_MAPS_KEY);
 export const kanbans = ydoc.getMap<Y.Map<Y.Map<unknown>>>(KANBANS_KEY);
-export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans]);
+export const tables = ydoc.getMap<Y.Map<unknown>>(TABLES_KEY);
+export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans, tables]);
 
 export function boardObjects() {
   return Array.from(objectsMap.values(), (object) => projectBoardObject(object, ydoc));
@@ -41,7 +43,7 @@ export function readBoardObject(id: string) {
 }
 
 export function putBoardObject(object: CanvasObject) {
-  const { mindMapNodes, kanban, ...data } = object;
+  const { mindMapNodes, kanban, table, ...data } = object;
   if (data.type === 'mindmap') {
     const map = new Y.Map<Y.Map<unknown>>();
     for (const node of mindMapNodes ?? [
@@ -60,6 +62,13 @@ export function putBoardObject(object: CanvasObject) {
     updateKanbanRecords(map, 'card', [], value.cards);
     kanbans.set(data.id, map);
   }
+  if (data.type === 'table') {
+    const value = validateTable(table);
+    const map = new Y.Map<unknown>();
+    writeTable(map, value);
+    tables.set(data.id, map);
+    Object.assign(data, tableSize(value));
+  }
   objectsMap.set(data.id, data);
 }
 
@@ -67,12 +76,41 @@ export function removeBoardObject(id: string) {
   objectsMap.delete(id);
   if (mindMaps.has(id)) mindMaps.delete(id);
   if (kanbans.has(id)) kanbans.delete(id);
+  if (tables.has(id)) tables.delete(id);
 }
 
 export function clearBoardObjects() {
   objectsMap.clear();
   mindMaps.clear();
   kanbans.clear();
+  tables.clear();
+}
+
+export function updateTableCell(
+  id: string,
+  row: number,
+  column: number,
+  initial: string,
+  text: string,
+) {
+  if (!canSave()) throw new Error('Для изменения таблицы нужны права редактирования.');
+  const object = objectsMap.get(id);
+  const map = tables.get(id);
+  if (object?.type !== 'table' || object.isLocked || !(map instanceof Y.Map))
+    throw new Error('Таблица недоступна для редактирования.');
+  const table = readTable(map);
+  const current = table.rows[row]?.[column];
+  if (current === undefined) throw new Error('Ячейка недоступна.');
+  if (text === current) return;
+  if (current !== initial)
+    throw new Error('Ячейку уже изменил другой участник. Откройте её заново.');
+  table.rows[row][column] = text;
+  validateTable(table);
+  const key = `${row}:${column}`;
+  undoManager.stopCapturing();
+  if (text) map.set(key, text);
+  else map.delete(key);
+  undoManager.stopCapturing();
 }
 
 type KanbanRecord = Parameters<typeof writeKanbanRecord>[1];

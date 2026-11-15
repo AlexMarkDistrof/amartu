@@ -2,6 +2,7 @@
 // #RU Проверяем файл целиком перед добавлением объектов в общий документ.
 import { validateMindMap } from './mind-map.js';
 import { validateKanban } from './kanban.js';
+import { tableSize, validateTable } from './board-table.js';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, isImageId } from './image-formats.js';
 
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
@@ -20,6 +21,7 @@ const types = new Set([
   'frame',
   'mindmap',
   'kanban',
+  'table',
   'image',
 ]);
 const numberFields = [
@@ -109,6 +111,10 @@ export function validateBoardObject(value) {
   }
   if (value.type === 'mindmap') result.mindMapNodes = validateMindMap(value.mindMapNodes);
   if (value.type === 'kanban') result.kanban = validateKanban(value.kanban);
+  if (value.type === 'table') {
+    result.table = validateTable(value.table);
+    Object.assign(result, tableSize(result.table));
+  }
   if (value.type === 'image') {
     if (!isImageId(value.imageId)) throw new Error('Некорректная ссылка на изображение доски.');
     result.imageId = value.imageId;

@@ -17,6 +17,7 @@ import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
 import { MindMapControls } from './components/MindMapControls';
 import { KanbanEditor } from './components/KanbanEditor';
+import { TableEditor } from './components/TableEditor';
 
 function App({
   title,
@@ -75,6 +76,7 @@ function App({
       {!readOnly && <SelectionMenu />}
       {!readOnly && <MindMapControls />}
       <KanbanEditor readOnly={readOnly} />
+      <TableEditor readOnly={readOnly} />
       {!readOnly && <TextEditor />}
       <ZoomControls />
       <RemoteCursors />

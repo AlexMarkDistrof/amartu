@@ -45,7 +45,7 @@ type DragGesture = MoveSelection & { anchorId: string; delta: Point };
 const shapeTools = ['rect', 'circle', 'triangle', 'diamond', 'frame'] as const;
 type ShapeTool = (typeof shapeTools)[number];
 type Gesture =
-  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean; openKanban?: string }
+  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean; openViewer?: string }
   | { kind: 'select' }
   | { kind: 'move'; id: string; drag: DragGesture | null }
   | { kind: 'note'; tool: 'sticky' | 'text' | 'checkbox' | 'mindmap'; moved: boolean }
@@ -199,6 +199,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           obj.type !== 'pen' &&
           obj.type !== 'mindmap' &&
           obj.type !== 'kanban' &&
+          obj.type !== 'table' &&
           !obj.isLocked
         ) {
           transformerRef.current.nodes([node]);
@@ -308,19 +309,17 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     }
 
     const object = targetObject(target);
+    const viewerObject =
+      object && (object.type === 'kanban' || object.type === 'table') ? object.id : undefined;
     const start = canvasPoint(screenStart);
     let gesture: Gesture | undefined;
-    if (
-      event.button === 2 ||
-      (readOnly && (event.pointerType !== 'mouse' || object?.type === 'kanban'))
-    ) {
+    if (event.button === 2 || (readOnly && (event.pointerType !== 'mouse' || viewerObject))) {
       gesture = {
         kind: 'pan',
         origin: state.stagePos,
         moved: false,
         contextMenu: event.button === 2,
-        openKanban:
-          readOnly && event.button === 0 && object?.type === 'kanban' ? object.id : undefined,
+        openViewer: readOnly && event.button === 0 ? viewerObject : undefined,
       };
     } else if (!readOnly) {
       if (tool === 'select') {
@@ -529,8 +528,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           x: gesture.origin.x + screen.x - gesture.screenStart.x,
           y: gesture.origin.y + screen.y - gesture.screenStart.y,
         });
-      } else if (readOnly && gesture.openKanban) {
-        state.setEditingId(gesture.openKanban);
+      } else if (readOnly && gesture.openViewer) {
+        state.setEditingId(gesture.openViewer);
       } else if (!readOnly && gesture.contextMenu) {
         const target = targetObject(stageRef.current?.getIntersection(screen) ?? null);
         if (!target) select([]);

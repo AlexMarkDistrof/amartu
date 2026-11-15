@@ -26,6 +26,11 @@ export interface KanbanData {
   cards: KanbanCard[];
 }
 
+export interface TableData {
+  title: string;
+  rows: string[][];
+}
+
 export interface CanvasObject {
   id: string;
   type:
@@ -42,6 +47,7 @@ export interface CanvasObject {
     | 'frame'
     | 'mindmap'
     | 'kanban'
+    | 'table'
     | 'image';
   x: number;
   y: number;
@@ -74,5 +80,6 @@ export interface CanvasObject {
   textColor?: string;
   mindMapNodes?: MindMapNode[];
   kanban?: KanbanData;
+  table?: TableData;
   imageId?: string;
 }

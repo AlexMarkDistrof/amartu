@@ -22,6 +22,7 @@
     "format:check": "prettier --check src server test scripts dev.mjs package.json .github .prettierrc.json README.md ROADMAP.md docs"
   },
   "dependencies": {
+    "@zip.js/zip.js": "2.25.0",
     "konva": "^9.2.0",
     "lib0": "^0.2.119",
     "lucide-react": "^1.62.0",
@@ -29,6 +30,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-konva": "^18.2.10",
+    "saxes": "6.0.0",
     "sharp": "0.35.5",
     "ws": "^6.2.6",
     "y-websocket": "^1.5.0",

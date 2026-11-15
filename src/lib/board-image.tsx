@@ -7,6 +7,7 @@ import { BoardObject } from '../components/BoardObject';
 import type { CanvasObject } from '../types';
 import { validateBoardObject } from './board-file.js';
 import { renderBoardSvg } from './board-svg';
+import { compressPagePixels, writeFramePdf, type FramePdfPage } from './frame-pdf';
 
 const BOARD_MARGIN = 24;
 const MAX_OBJECTS = 2000;
@@ -16,6 +17,10 @@ const MAX_TEXT = 500_000;
 const MAX_DIMENSION = 8192;
 const MAX_PIXELS = 16_000_000;
 const MAX_SVG_DIMENSION = 32768;
+export const MAX_PDF_PAGES = 24;
+const MAX_PDF_PAGE_PIXELS = 10_000_000;
+const MAX_PDF_PIXELS = 64_000_000;
+const MAX_PDF_BYTES = 48 * 1024 * 1024;
 const CONTENT_ERROR = 'На доске слишком много объектов или деталей для экспорта изображения.';
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -151,7 +156,7 @@ function imageDimensions(bounds: Bounds, options: ImageOptions) {
   return { width, height };
 }
 
-function renderPng(
+function renderRaster(
   layer: LayerNode,
   scene: GroupNode,
   bounds: Bounds,
@@ -174,6 +179,10 @@ function renderPng(
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.fillRect(0, 0, bounds.width, bounds.height);
   }
+  return canvas;
+}
+
+function encodePng(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       canvas.width = 0;
@@ -184,21 +193,27 @@ function renderPng(
   });
 }
 
-export async function exportBoardImage(objects: CanvasObject[], options: ImageOptions) {
+function prepareScene(objects: CanvasObject[]) {
   const parseColor = colorParser();
   const renderOrder = prepareObjects(objects, parseColor).sort(
     (a, b) => Number(b.type === 'frame') - Number(a.type === 'frame') || a.zIndex - b.zIndex,
   );
   const byId = new Map(renderOrder.map((object) => [object.id, object]));
-  const frame = options.frameId ? byId.get(options.frameId) : undefined;
-  if (options.frameId && frame?.type !== 'frame') throw new Error('Фрейм больше не на доске.');
-  const drawable = renderOrder.filter((object) => object !== frame);
-  const background =
-    options.background === 'original'
-      ? (frame?.color ?? parseColor(options.canvasColor, '#ffffff'))
-      : options.background;
+  return { parseColor, renderOrder, byId };
+}
 
-  await document.fonts.ready;
+function findFrame(byId: ReadonlyMap<string, CanvasObject>, frameId: string) {
+  const frame = byId.get(frameId);
+  if (frame?.type !== 'frame') throw new Error('Один из выбранных фреймов больше не на доске.');
+  return frame;
+}
+
+function captureScene<T>(
+  { renderOrder, byId }: ReturnType<typeof prepareScene>,
+  frame: CanvasObject | undefined,
+  capture: (layer: LayerNode, scene: GroupNode) => T,
+) {
+  const drawable = renderOrder.filter((object) => object !== frame);
   const refs: { layer?: LayerNode; scene?: GroupNode } = {};
   const root = createRoot(document.createElement('div'));
   try {
@@ -232,14 +247,93 @@ export async function exportBoardImage(objects: CanvasObject[], options: ImageOp
       if (node.opacity() === 0) node.hide();
     }
     if (frame) filterFrame(scene, layer, drawable, frame);
+    return capture(layer, scene);
+  } finally {
+    root.unmount();
+  }
+}
+
+export async function exportBoardImage(objects: CanvasObject[], options: ImageOptions) {
+  const prepared = prepareScene(objects);
+  const frame = options.frameId ? findFrame(prepared.byId, options.frameId) : undefined;
+  const background =
+    options.background === 'original'
+      ? (frame?.color ?? prepared.parseColor(options.canvasColor, '#ffffff'))
+      : options.background;
+  await document.fonts.ready;
+  const { dimensions, blob } = captureScene(prepared, frame, (layer, scene) => {
     const bounds = imageBounds(layer, frame);
     const dimensions = imageDimensions(bounds, options);
     const blob =
       options.format === 'svg'
         ? renderBoardSvg(scene, bounds, background)
-        : await renderPng(layer, scene, bounds, options.scale, background);
-    return { ...dimensions, blob, frameName: frame?.text || (frame && 'Фрейм') };
-  } finally {
-    root.unmount();
+        : encodePng(renderRaster(layer, scene, bounds, options.scale, background));
+    return { dimensions, blob };
+  });
+  return { ...dimensions, blob: await blob, frameName: frame?.text || (frame && 'Фрейм') };
+}
+
+function fitsPdfPage(width: number, height: number) {
+  return Math.max(width, height) <= MAX_DIMENSION && width * height <= MAX_PDF_PAGE_PIXELS;
+}
+
+export async function exportFramesPdf(
+  objects: CanvasObject[],
+  frameIds: string[],
+  background: 'original' | 'white',
+  checkAccess: () => void,
+) {
+  if (!frameIds.length) throw new Error('Выберите фреймы для PDF.');
+  if (frameIds.length > MAX_PDF_PAGES)
+    throw new Error(`В один PDF можно добавить до ${MAX_PDF_PAGES} фреймов.`);
+  if (new Set(frameIds).size !== frameIds.length)
+    throw new Error('Список фреймов содержит повторы.');
+  if (typeof CompressionStream === 'undefined')
+    throw new Error('Экспорт PDF недоступен в этом браузере.');
+
+  checkAccess();
+  const prepared = prepareScene(objects);
+  const frames = frameIds.map((id) => findFrame(prepared.byId, id));
+  let remainingPixels = MAX_PDF_PIXELS;
+  for (const frame of frames) {
+    const width = Math.ceil(frame.width);
+    const height = Math.ceil(frame.height);
+    if (frame.width < 1 || frame.height < 1)
+      throw new Error('В PDF нельзя добавить фрейм без видимой области.');
+    if (!fitsPdfPage(width, height)) throw new Error('Один из фреймов слишком большой для PDF.');
+    remainingPixels -= width * height;
   }
+  if (remainingPixels < 0)
+    throw new Error('Выбранные фреймы слишком большие для одного PDF. Выберите меньше страниц.');
+
+  await document.fonts.ready;
+  const pages: FramePdfPage[] = [];
+  let compressedBytes = 0;
+  for (const frame of frames) {
+    checkAccess();
+    const { width, height } = frame;
+    const highWidth = Math.ceil(width * 2);
+    const highHeight = Math.ceil(height * 2);
+    const extraPixels = highWidth * highHeight - Math.ceil(width) * Math.ceil(height);
+    const scale = fitsPdfPage(highWidth, highHeight) && extraPixels <= remainingPixels ? 2 : 1;
+    if (scale === 2) remainingPixels -= extraPixels;
+
+    const canvas = captureScene(prepared, frame, (layer, scene) =>
+      renderRaster(
+        layer,
+        scene,
+        imageBounds(layer, frame),
+        scale,
+        background === 'original' ? frame.color : '#ffffff',
+      ),
+    );
+    const { width: pixelWidth, height: pixelHeight } = canvas;
+    const rgb = await compressPagePixels(canvas);
+    compressedBytes += rgb.size;
+    if (compressedBytes > MAX_PDF_BYTES)
+      throw new Error('PDF получился слишком большим. Выберите меньше страниц.');
+    pages.push({ width, height, pixelWidth, pixelHeight, rgb });
+  }
+  checkAccess();
+  return { blob: writeFramePdf(pages), count: pages.length };
 }

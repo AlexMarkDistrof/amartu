@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { inflateSync } from 'node:zlib';
 import { test } from './fixture.mjs';
 
 async function register(page, app, email, name) {
@@ -403,6 +404,149 @@ async function editText(page, x, y, text) {
   await editor.press('Enter');
   await expect(editor).toHaveCount(0);
 }
+
+test('export selected frames as separate lossless PDF pages in board order', async ({
+  page,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `pdf-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Проверка PDF');
+  const open = page.getByRole('button', { name: 'Экспорт изображения' });
+  const dialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  const save = dialog.getByRole('button', { name: 'Скачать PDF' });
+  await open.click();
+  await dialog.getByLabel('Формат').selectOption('pdf');
+  await expect(dialog.getByText('На доске пока нет фреймов.')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+
+  await importExportFixture(page, [
+    {
+      id: 'excluded',
+      type: 'frame',
+      x: 700,
+      y: 600,
+      width: 200,
+      height: 200,
+      color: '#ff1111',
+      text: 'Пропустить',
+    },
+    {
+      id: 'portrait',
+      type: 'frame',
+      x: 940,
+      y: 220,
+      width: 220,
+      height: 340,
+      color: '#c3e6fa',
+      text: 'Итоги',
+    },
+    {
+      id: 'result-note',
+      type: 'sticky',
+      x: 960,
+      y: 255,
+      width: 175,
+      height: 92,
+      color: '#64529a',
+      text: 'Итоги встречи\nПлан готов',
+      fontSize: 19,
+    },
+    {
+      id: 'result-circle',
+      type: 'circle',
+      x: 1070,
+      y: 455,
+      width: 70,
+      height: 70,
+      color: '#ff922b',
+    },
+    {
+      id: 'oversize',
+      type: 'frame',
+      x: 1500,
+      y: 500,
+      width: 9000,
+      height: 300,
+      color: '#ffffff',
+      text: 'Слишком большой',
+    },
+  ]);
+  await open.click();
+  await dialog.getByLabel('Формат').selectOption('pdf');
+  const frameNames = ['Обзор (1)', 'Пропустить (2)', 'Итоги (3)', 'Слишком большой (4)'];
+  for (const name of frameNames) {
+    const frame = dialog.getByRole('checkbox', { name });
+    await expect(frame).toBeChecked();
+    await frame.uncheck();
+  }
+  await expect(save).toBeDisabled();
+  const oversized = dialog.getByRole('checkbox', { name: frameNames[3] });
+  await oversized.check();
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('слишком большой для PDF');
+  await oversized.uncheck();
+  await dialog.getByRole('checkbox', { name: frameNames[2] }).check();
+  await dialog.getByRole('checkbox', { name: frameNames[0] }).check();
+
+  const pending = page.waitForEvent('download');
+  await save.click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe('amartu-Проверка PDF.pdf');
+  const path = testInfo.outputPath('frames.pdf');
+  await download.saveAs(path);
+  await expect(page.getByRole('status').getByText('PDF сохранён. Страниц — 2.')).toBeVisible();
+
+  const file = await readFile(path);
+  const pdf = file.toString('latin1');
+  expect(pdf).toMatch(/^%PDF-1\.4/);
+  expect(pdf).toContain('/Count 2 /Kids [3 0 R 6 0 R]');
+  expect(
+    [...pdf.matchAll(/\/MediaBox \[0 0 (\S+) (\S+)\]/g)].map((match) => [
+      Number(match[1]),
+      Number(match[2]),
+    ]),
+  ).toEqual([
+    [270, 165],
+    [165, 255],
+  ]);
+  expect(pdf).not.toMatch(/\/(?:OpenAction|JavaScript|EmbeddedFile|Annots)\b/);
+  const xrefOffset = Number(pdf.match(/startxref\n(\d+)\n%%EOF\n$/)[1]);
+  const xref = pdf.slice(xrefOffset).split('\n');
+  expect(xref.slice(0, 3)).toEqual(['xref', '0 9', '0000000000 65535 f ']);
+  for (let id = 1; id <= 8; id++) {
+    const offset = Number(xref[id + 2].slice(0, 10));
+    const header = `${id} 0 obj\n`;
+    expect(pdf.slice(offset, offset + header.length)).toBe(header);
+  }
+
+  const images = [
+    ...pdf.matchAll(
+      /\/Subtype \/Image \/Width (\d+) \/Height (\d+) \/BitsPerComponent 8 \/ColorSpace \/DeviceRGB \/Filter \/FlateDecode \/Length (\d+) >>\nstream\n/g,
+    ),
+  ].map((match) => {
+    const [width, height, length] = match.slice(1).map(Number);
+    const start = match.index + match[0].length;
+    const pixels = inflateSync(file.subarray(start, start + length));
+    expect(pixels.byteLength).toBe(width * height * 3);
+    return {
+      width,
+      height,
+      pixel: (x, y) => [...pixels.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)],
+    };
+  });
+  expect(images.map(({ width, height }) => [width, height])).toEqual([
+    [720, 440],
+    [440, 680],
+  ]);
+  expect(images[0].pixel(10, 10)).toEqual([255, 231, 160]);
+  expect(images[0].pixel(70, 70)).toEqual([18, 106, 74]);
+  expect(images[0].pixel(700, 220)).toEqual([255, 231, 160]);
+  expect(images[1].pixel(10, 10)).toEqual([195, 230, 250]);
+  expect(images[1].pixel(60, 100)).toEqual([100, 82, 154]);
+  expect(images[1].pixel(325, 540)).toEqual([255, 146, 43]);
+});
 
 test('create, format, undo, redo and reconnect a shared board', async ({ page, browser, app }) => {
   const suffix = randomUUID();

@@ -2,6 +2,9 @@ import { Y } from './yjs.mjs';
 import { loadBoardDocument } from './board-persistence.mjs';
 import { validateBoardObject } from '../src/lib/board-file.js';
 import { connectorPoints } from '../src/lib/connectors.js';
+import { visibleMindMapNodes } from '../src/lib/mind-map.js';
+import { cardsByColumn } from '../src/lib/kanban.js';
+import { projectBoardObject } from '../src/lib/structured-board.js';
 
 const MAX_COVERS = 64;
 const MAX_OBJECTS = 120;
@@ -39,22 +42,33 @@ async function renderData(pool, boardId, revision) {
   try {
     await loadBoardDocument(pool, document, boardId, revision);
     const objects = document.getMap('objects');
+    const project = (object) => projectObject(projectBoardObject(object, document));
     const candidates = Array.from(objects.values())
       .filter((object) => Number.isFinite(object?.zIndex))
       .sort((a, b) => a.zIndex - b.zIndex);
     const visible = [];
     for (let index = candidates.length - 1; index >= 0; index -= 1) {
-      const object = projectObject(candidates[index]);
+      const object = project(candidates[index]);
       if (object) visible.push(object);
       if (visible.length === MAX_OBJECTS) break;
     }
     return visible.reverse().map((object) => {
       if (object.type === 'pen') return { ...object, points: samplePoints(object.points) };
+      if (object.type === 'mindmap')
+        return { ...object, mindMapNodes: visibleMindMapNodes(object.mindMapNodes, 24) };
+      if (object.type === 'kanban') {
+        const columns = object.kanban.columns.slice(0, 4);
+        const items = cardsByColumn(object.kanban);
+        return {
+          ...object,
+          kanban: { columns, cards: columns.flatMap(({ id }) => items.get(id).slice(0, 3)) },
+        };
+      }
       if (object.type !== 'arrow') return object;
       const { startObjectId, endObjectId, ...arrow } = object;
       return {
         ...arrow,
-        points: connectorPoints(object, { get: (id) => projectObject(objects.get(id)) }),
+        points: connectorPoints(object, { get: (id) => project(objects.get(id)) }),
       };
     });
   } finally {

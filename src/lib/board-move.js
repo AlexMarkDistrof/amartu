@@ -1,7 +1,7 @@
 import { connectorPoints } from './connectors.js';
 import { frameContents } from './frames.js';
 
-export function moveSelection(anchorId, selectedIds, objects) {
+export function moveSelection(anchorId, selectedIds, objects, projectedObjects) {
   const selection = selectedIds.includes(anchorId) ? selectedIds : [anchorId];
   const movingIds = new Set();
   let allObjects;
@@ -10,7 +10,7 @@ export function moveSelection(anchorId, selectedIds, objects) {
     if (!object || object.isLocked) continue;
     movingIds.add(id);
     if (object.type === 'frame') {
-      allObjects ??= Array.from(objects.values());
+      allObjects ??= projectedObjects ?? Array.from(objects.values());
       for (const child of frameContents(object, allObjects)) movingIds.add(child.id);
     }
   }

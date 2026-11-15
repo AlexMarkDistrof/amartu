@@ -15,6 +15,8 @@ import { Sparkles } from 'lucide-react';
 import { awareness, getBoardRole, subscribeToBoardRole } from './lib/yjs';
 import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
+import { MindMapControls } from './components/MindMapControls';
+import { KanbanEditor } from './components/KanbanEditor';
 
 function App({
   title,
@@ -71,6 +73,8 @@ function App({
       {!readOnly && <Toolbar />}
       <SyncStatus />
       {!readOnly && <SelectionMenu />}
+      {!readOnly && <MindMapControls />}
+      <KanbanEditor readOnly={readOnly} />
       {!readOnly && <TextEditor />}
       <ZoomControls />
       <RemoteCursors />

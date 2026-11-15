@@ -1,7 +1,14 @@
 import { useEffect } from 'react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { objectsMap, undoManager, ydoc } from '../lib/yjs';
-import { alignObjects, canAlign, type Alignment } from '../lib/board-align';
+import {
+  alignSelection,
+  clearBoardObjects,
+  objectsMap,
+  removeBoardObject,
+  undoManager,
+  ydoc,
+} from '../lib/yjs';
+import { alignmentActions, canAlign } from '../lib/board-align';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 
 interface Props {
@@ -10,15 +17,6 @@ interface Props {
   onClose: () => void;
   onOpenTemplates: () => void;
 }
-
-const alignments: [Alignment, string][] = [
-  ['left', 'По левому краю'],
-  ['center-x', 'По центру по горизонтали'],
-  ['right', 'По правому краю'],
-  ['top', 'По верхнему краю'],
-  ['center-y', 'По центру по вертикали'],
-  ['bottom', 'По нижнему краю'],
-];
 
 export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
   const { selectedIds, select } = useCanvasStore();
@@ -36,7 +34,7 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
     undoManager.stopCapturing();
     ydoc.transact(() =>
       selectedIds.forEach((id) => {
-        if (!objectsMap.get(id)?.isLocked) objectsMap.delete(id);
+        if (!objectsMap.get(id)?.isLocked) removeBoardObject(id);
       }),
     );
     undoManager.stopCapturing();
@@ -47,25 +45,12 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
   const handleClearAll = () => {
     if (window.confirm('Вы уверены, что хотите удалить всё с холста?')) {
       undoManager.stopCapturing();
-      objectsMap.clear();
+      ydoc.transact(clearBoardObjects);
       undoManager.stopCapturing();
       select([]);
     }
     onClose();
   };
-
-  function align(alignment: Alignment) {
-    const current = selectedIds.map((id) => objectsMap.get(id)).filter(canAlign);
-    if (current.length >= 2) {
-      const updated = alignObjects(current, alignment).filter(
-        (object, index) => object.x !== current[index].x || object.y !== current[index].y,
-      );
-      undoManager.stopCapturing();
-      ydoc.transact(() => updated.forEach((object) => objectsMap.set(object.id, object)));
-      undoManager.stopCapturing();
-    }
-    onClose();
-  }
 
   return (
     <div
@@ -85,11 +70,14 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
           {alignable.length >= 2 && (
             <details className="border-b border-gray-200">
               <summary className="cursor-pointer px-3 py-2 text-gray-700">Выровнять</summary>
-              {alignments.map(([key, label]) => (
+              {alignmentActions.map(([key, label]) => (
                 <button
                   type="button"
                   key={key}
-                  onClick={() => align(key)}
+                  onClick={() => {
+                    alignSelection(selectedIds, key);
+                    onClose();
+                  }}
                   className="block w-full text-left px-3 py-1.5 text-gray-700 hover:bg-gray-50"
                 >
                   {label}

@@ -1,7 +1,14 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { syncConfig } from '../lib/config';
-import { createBoardSnapshot, objectsMap, undoManager, ydoc } from '../lib/yjs';
+import {
+  createBoardSnapshot,
+  getBoardRole,
+  clearBoardObjects,
+  putBoardObject,
+  undoManager,
+  ydoc,
+} from '../lib/yjs';
 import { parseBoardFile } from '../lib/board-file.js';
 import { useCanvasStore } from '../stores/canvasStore';
 import { ModalDialog } from './ModalDialog';
@@ -52,13 +59,16 @@ export function BoardHistory({ readOnly, onClose }: { readOnly: boolean; onClose
       const data = await api(path + '/' + snapshot.id);
       const objects = parseBoardFile(JSON.stringify(data));
       await createBoardSnapshot('Перед восстановлением ' + new Date().toLocaleString('ru-RU'));
+      const role = getBoardRole();
+      if (role !== undefined && role !== 'owner' && role !== 'editor')
+        throw new Error('Для восстановления нужны права редактирования доски.');
       undoManager.stopCapturing();
       ydoc.transact(() => {
-        objectsMap.clear();
-        objects.forEach((object) => objectsMap.set(object.id, object));
+        clearBoardObjects();
+        objects.forEach(putBoardObject);
       });
       undoManager.stopCapturing();
-      useCanvasStore.setState({ selectedIds: [], editingId: null });
+      useCanvasStore.setState({ selectedIds: [], mindMapBranch: null, editingId: null });
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Ошибка восстановления.');

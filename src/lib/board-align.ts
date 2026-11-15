@@ -1,12 +1,32 @@
 import type { CanvasObject } from '../types';
+import { mindMapBounds } from './mind-map.js';
+import { createKanban, kanbanSize } from './kanban.js';
 
 export type Alignment = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom';
 
+export const alignmentActions: readonly (readonly [Alignment, string])[] = [
+  ['left', 'По левому краю'],
+  ['center-x', 'По центру по горизонтали'],
+  ['right', 'По правому краю'],
+  ['top', 'По верхнему краю'],
+  ['center-y', 'По центру по вертикали'],
+  ['bottom', 'По нижнему краю'],
+];
+
 export function canAlign(object: CanvasObject | undefined): object is CanvasObject {
-  return Boolean(object && !object.isLocked && !['arrow', 'pen', 'frame'].includes(object.type));
+  return Boolean(
+    object &&
+    !object.isLocked &&
+    !['arrow', 'pen', 'frame', 'mindmap', 'kanban'].includes(object.type),
+  );
 }
 
 export function objectBounds(object: CanvasObject) {
+  if (object.type === 'mindmap') return mindMapBounds(object);
+  if (object.type === 'kanban') {
+    const { width, height } = kanbanSize(object.kanban ?? createKanban());
+    return { left: object.x, right: object.x + width, top: object.y, bottom: object.y + height };
+  }
   const angle = ((object.rotation || 0) * Math.PI) / 180;
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -20,12 +40,19 @@ export function objectBounds(object: CanvasObject) {
   };
 }
 
+export function selectionBounds(boxes: ReturnType<typeof objectBounds>[]) {
+  return boxes.reduce((bounds, box) => ({
+    left: Math.min(bounds.left, box.left),
+    right: Math.max(bounds.right, box.right),
+    top: Math.min(bounds.top, box.top),
+    bottom: Math.max(bounds.bottom, box.bottom),
+  }));
+}
+
 export function alignObjects(objects: CanvasObject[], alignment: Alignment): CanvasObject[] {
+  if (objects.length < 2) return objects;
   const boxes = objects.map(objectBounds);
-  const left = Math.min(...boxes.map((box) => box.left));
-  const right = Math.max(...boxes.map((box) => box.right));
-  const top = Math.min(...boxes.map((box) => box.top));
-  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  const { left, right, top, bottom } = selectionBounds(boxes);
 
   return objects.map((object, index) => {
     const box = boxes[index];

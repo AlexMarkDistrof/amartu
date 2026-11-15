@@ -1,3 +1,31 @@
+export type MindMapStyle = 'plain' | 'box' | 'round';
+
+export interface MindMapNode {
+  id: string;
+  parentId: string | null;
+  text: string;
+  order: number;
+  collapsed: boolean;
+  style: MindMapStyle;
+}
+
+export interface KanbanColumn {
+  id: string;
+  title: string;
+  order: number;
+  limit: number | null;
+}
+export interface KanbanCard {
+  id: string;
+  columnId: string;
+  title: string;
+  order: number;
+}
+export interface KanbanData {
+  columns: KanbanColumn[];
+  cards: KanbanCard[];
+}
+
 export interface CanvasObject {
   id: string;
   type:
@@ -11,7 +39,9 @@ export interface CanvasObject {
     | 'triangle'
     | 'diamond'
     | 'checkbox'
-    | 'frame';
+    | 'frame'
+    | 'mindmap'
+    | 'kanban';
   x: number;
   y: number;
   width: number;
@@ -32,8 +62,15 @@ export interface CanvasObject {
   fontSize?: number;
   isLocked?: boolean;
   checked?: boolean;
+  cornerRadius?: number;
+  connectorRoute?: 'straight' | 'elbow';
+  connectorStyle?: 'solid' | 'dashed';
+  connectorEnd?: 'arrow' | 'none';
+  connectorLabel?: string;
   fontFamily?: string;
   tags?: string[];
   comments?: string[];
   textColor?: string;
+  mindMapNodes?: MindMapNode[];
+  kanban?: KanbanData;
 }

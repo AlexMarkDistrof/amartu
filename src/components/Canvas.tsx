@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Arrow as ArrowNode } from 'konva/lib/shapes/Arrow';
 import type { Layer as LayerNode } from 'konva/lib/Layer';
+import type { Group as GroupNode } from 'konva/lib/Group';
 import type { KonvaEventObject, Node } from 'konva/lib/Node';
 import type { Stage as StageNode } from 'konva/lib/Stage';
 import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
@@ -11,7 +12,16 @@ import { Stage, Layer, Group, Rect, Shape, Transformer, Arrow, Line } from 'reac
 import { useCanvasStore } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
-import { objectsMap, undoManager, awareness, toggleCheckbox, ydoc } from '../lib/yjs';
+import {
+  objectsMap,
+  readBoardObject,
+  undoManager,
+  awareness,
+  toggleCheckbox,
+  ydoc,
+  putBoardObject,
+  removeBoardObject,
+} from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import {
   useCanvasPointers,
@@ -19,11 +29,13 @@ import {
   type CanvasPointer,
   type Point,
 } from '../hooks/useCanvasPointers';
-import { connectorPoints } from '../lib/connectors.js';
+import { connectorGeometry } from '../lib/connectors.js';
 import { moveObjects, moveSelection, type MoveSelection } from '../lib/board-move.js';
 import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import { useTheme } from './ThemeProvider';
 import { BoardObject } from './BoardObject';
+import { createMindMapObject } from '../lib/mind-map-object';
+import { mindMapBounds, MIND_MAP_ROOT } from '../lib/mind-map.js';
 
 const CURSOR_SYNC_INTERVAL = 50;
 const DRAG_THRESHOLD = 5;
@@ -32,10 +44,10 @@ type DragGesture = MoveSelection & { anchorId: string; delta: Point };
 const shapeTools = ['rect', 'circle', 'triangle', 'diamond', 'frame'] as const;
 type ShapeTool = (typeof shapeTools)[number];
 type Gesture =
-  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean }
+  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean; openKanban?: string }
   | { kind: 'select' }
   | { kind: 'move'; id: string; drag: DragGesture | null }
-  | { kind: 'note'; tool: 'sticky' | 'text' | 'checkbox'; moved: boolean }
+  | { kind: 'note'; tool: 'sticky' | 'text' | 'checkbox' | 'mindmap'; moved: boolean }
   | { kind: 'pen'; points: number[] }
   | { kind: 'arrow'; startId?: string }
   | { kind: 'shape'; tool: ShapeTool };
@@ -131,7 +143,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
   function bindingAt(point: Point) {
     const object = targetObject(stageRef.current?.getIntersection(point) ?? null);
-    if (object && object.type !== 'arrow' && object.type !== 'pen') return object.id;
+    if (object && !['arrow', 'pen', 'mindmap', 'kanban'].includes(object.type)) return object.id;
   }
 
   const pendingCursor = useRef<{ x: number; y: number } | null>(null);
@@ -142,6 +154,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     stagePos,
     tool,
     selectedIds,
+    mindMapBranch,
+    selectMindMapBranch,
     select,
     editingId,
     setEditingId,
@@ -173,16 +187,18 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     if (transformerRef.current && stageRef.current) {
       if (selectedIds.length === 1) {
         const node = stageRef.current.findOne('#' + selectedIds[0]);
-        const className = node?.getClassName();
         const obj = objectsMap.get(selectedIds[0]);
 
         if (
           node &&
           !readOnly &&
           tool === 'select' &&
-          className !== 'Arrow' &&
-          className !== 'Line' &&
-          !obj?.isLocked
+          obj &&
+          obj.type !== 'arrow' &&
+          obj.type !== 'pen' &&
+          obj.type !== 'mindmap' &&
+          obj.type !== 'kanban' &&
+          !obj.isLocked
         ) {
           transformerRef.current.nodes([node]);
         } else {
@@ -200,10 +216,12 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       if (readOnly || editingId || ignoresBoardShortcut(e) || gestureRef.current) return;
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
-        selectedIds.forEach((id) => {
-          const obj = objectsMap.get(id);
-          if (obj && !obj.isLocked) objectsMap.delete(id);
-        });
+        ydoc.transact(() =>
+          selectedIds.forEach((id) => {
+            const obj = objectsMap.get(id);
+            if (obj && !obj.isLocked) removeBoardObject(id);
+          }),
+        );
         select([]);
       }
 
@@ -224,13 +242,13 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       }
 
       if (e.ctrlKey || e.metaKey) {
-        if (e.key.toLowerCase() === 'z') {
+        if (!e.altKey && (e.code === 'KeyZ' || (!e.code && e.key.toLowerCase() === 'z'))) {
           e.preventDefault();
           if (e.shiftKey) undoManager.redo();
           else undoManager.undo();
         }
         if (e.code === 'KeyC' && selectedIds.length === 1) {
-          const obj = objectsMap.get(selectedIds[0]);
+          const obj = readBoardObject(selectedIds[0]);
           if (obj && !obj.isLocked) setClipboard(obj);
         }
         if (e.code === 'KeyV' && clipboard) {
@@ -243,7 +261,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             zIndex: maxZ + 1,
             isLocked: false,
           };
-          objectsMap.set(newObj.id, newObj);
+          ydoc.transact(() => putBoardObject(newObj));
           select([newObj.id]);
         }
       }
@@ -291,12 +309,17 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     const object = targetObject(target);
     const start = canvasPoint(screenStart);
     let gesture: Gesture | undefined;
-    if (event.button === 2 || (readOnly && event.pointerType !== 'mouse')) {
+    if (
+      event.button === 2 ||
+      (readOnly && (event.pointerType !== 'mouse' || object?.type === 'kanban'))
+    ) {
       gesture = {
         kind: 'pan',
         origin: state.stagePos,
         moved: false,
         contextMenu: event.button === 2,
+        openKanban:
+          readOnly && event.button === 0 && object?.type === 'kanban' ? object.id : undefined,
       };
     } else if (!readOnly) {
       if (tool === 'select') {
@@ -312,7 +335,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       } else if (tool === 'arrow') {
         gesture = { kind: 'arrow', startId: bindingAt(screenStart) };
       } else if (!target || object?.type === 'frame') {
-        if (tool === 'sticky' || tool === 'text' || tool === 'checkbox')
+        if (tool === 'sticky' || tool === 'text' || tool === 'checkbox' || tool === 'mindmap')
           gesture = { kind: 'note', tool, moved: false };
         const shape = shapeTools.find((type) => type === tool);
         if (shape) gesture = { kind: 'shape', tool: shape };
@@ -350,11 +373,15 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         previousTap.current = null;
         const object = objectsMap.get(gesture.id);
         if (!object || object.isLocked) break;
-        gesture.drag ??= {
-          ...moveSelection(gesture.id, useCanvasStore.getState().selectedIds, objectsMap),
-          anchorId: gesture.id,
-          delta: { x: 0, y: 0 },
-        };
+        if (!gesture.drag) {
+          const currentSelection = useCanvasStore.getState().selectedIds;
+          gesture.drag = {
+            ...moveSelection(gesture.id, currentSelection, objectsMap, objects),
+            anchorId: gesture.id,
+            delta: { x: 0, y: 0 },
+          };
+          if (!currentSelection.includes(gesture.id)) select([gesture.id]);
+        }
         gesture.drag.delta = { x: dx, y: dy };
         previewDrag(gesture.drag, moveObjects(gesture.drag, objectsMap, gesture.drag.delta));
         break;
@@ -411,6 +438,36 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     const object = objectsMap.get(id);
     if (!object) return;
     const target = stageRef.current?.getIntersection(screen);
+    if (object.type === 'mindmap' && !event.shiftKey && !object.isLocked) {
+      const prefix = `${id}:branch:`;
+      const branch = target?.findAncestor('.mindmap-branch', true)?.id();
+      const nodeId = branch?.startsWith(prefix) ? branch.slice(prefix.length) : MIND_MAP_ROOT;
+      const previous = previousTap.current;
+      const selected = useCanvasStore.getState().mindMapBranch;
+      if (
+        previous &&
+        selected?.mapId === id &&
+        selected.nodeId === nodeId &&
+        previous.id === branch &&
+        previous.type === event.pointerType &&
+        event.timeStamp - previous.time < 450 &&
+        Math.hypot(previous.point.x - screen.x, previous.point.y - screen.y) < 24
+      ) {
+        flushSync(() => selectMindMapBranch(id, nodeId));
+        const input = document.getElementById('mindmap-branch-title');
+        if (input instanceof HTMLInputElement) input.select();
+        previousTap.current = null;
+      } else {
+        selectMindMapBranch(id, nodeId);
+        previousTap.current = {
+          id: branch ?? id,
+          type: event.pointerType,
+          time: event.timeStamp,
+          point: screen,
+        };
+      }
+      return;
+    }
     if (
       object.type === 'checkbox' &&
       !object.isLocked &&
@@ -428,6 +485,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       !object.isLocked &&
       object.type !== 'arrow' &&
       object.type !== 'pen' &&
+      object.type !== 'mindmap' &&
       previous?.id === id &&
       previous.type === event.pointerType &&
       event.timeStamp - previous.time < 450 &&
@@ -469,6 +527,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           x: gesture.origin.x + screen.x - gesture.screenStart.x,
           y: gesture.origin.y + screen.y - gesture.screenStart.y,
         });
+      } else if (readOnly && gesture.openKanban) {
+        state.setEditingId(gesture.openKanban);
       } else if (!readOnly && gesture.contextMenu) {
         const target = targetObject(stageRef.current?.getIntersection(screen) ?? null);
         if (!target) select([]);
@@ -486,15 +546,23 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       const region = boundsBetween(start, point);
       select(
         objects
-          .filter(
-            (object) =>
-              !(
-                object.x > region.x + region.w ||
-                object.x + object.width < region.x ||
-                object.y > region.y + region.h ||
-                object.y + object.height < region.y
-              ),
-          )
+          .filter((object) => {
+            const { left, right, top, bottom } =
+              object.type === 'mindmap'
+                ? mindMapBounds(object)
+                : {
+                    left: object.x,
+                    right: object.x + object.width,
+                    top: object.y,
+                    bottom: object.y + object.height,
+                  };
+            return (
+              left <= region.x + region.w &&
+              right >= region.x &&
+              top <= region.y + region.h &&
+              bottom >= region.y
+            );
+          })
           .map((object) => object.id),
       );
       return;
@@ -514,6 +582,10 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     switch (gesture.kind) {
       case 'note':
         if (gesture.moved || distance >= DRAG_THRESHOLD) return;
+        if (gesture.tool === 'mindmap') {
+          shape = createMindMapObject(start.x, start.y);
+          break;
+        }
         shape = {
           ...start,
           type: gesture.tool,
@@ -577,8 +649,12 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     let zIndex = -1;
     for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex);
     undoManager.stopCapturing();
-    objectsMap.set(id, { ...shape, id, zIndex: zIndex + 1 });
+    ydoc.transact(() => putBoardObject({ ...shape, id, zIndex: zIndex + 1 }));
     undoManager.stopCapturing();
+    if (shape.type === 'mindmap') {
+      state.setTool('select');
+      state.selectMindMapBranch(id, MIND_MAP_ROOT);
+    }
   }
 
   const pointerHandlers = useCanvasPointers({
@@ -605,7 +681,10 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           (object.startObjectId && gesture.movingIds.has(object.startObjectId)) ||
           (object.endObjectId && gesture.movingIds.has(object.endObjectId)))
       ) {
-        (node as ArrowNode).points(connectorPoints(object, previewObjects));
+        const group = node as GroupNode;
+        const { points, label } = connectorGeometry(object, previewObjects);
+        group.findOne<ArrowNode>('.connector-path')?.points(points);
+        group.findOne('.connector-label')?.position(label);
       }
     }
   }
@@ -707,6 +786,11 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
               scale={scale}
               accent={selectedIds.includes(obj.id) ? theme.canvasAccent : undefined}
               editing={editingId === obj.id}
+              mindMapBranch={
+                selectedIds.length === 1 && selectedIds[0] === obj.id
+                  ? (mindMapBranch?.nodeId ?? MIND_MAP_ROOT)
+                  : undefined
+              }
               onTransformEnd={(event) => handleTransformEnd(obj.id, event)}
             />
           ))}

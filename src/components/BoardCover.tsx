@@ -5,7 +5,13 @@ import { api } from '../lib/api';
 import type { CanvasObject } from '../types';
 import { BoardObject } from './BoardObject';
 
-export function CanvasPreview({ objects }: { objects: CanvasObject[] }) {
+export function CanvasPreview({
+  objects,
+  onMindMapBranchClick,
+}: {
+  objects: CanvasObject[];
+  onMindMapBranchClick?: (id: string) => void;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
@@ -51,10 +57,15 @@ export function CanvasPreview({ objects }: { objects: CanvasObject[] }) {
   return (
     <div ref={container} className="board-thumbnail-content">
       {size.width > 0 && size.height > 0 && (
-        <Stage width={size.width} height={size.height} listening={false}>
-          <Layer ref={fitLayer} listening={false}>
+        <Stage width={size.width} height={size.height} listening={Boolean(onMindMapBranchClick)}>
+          <Layer ref={fitLayer} listening={Boolean(onMindMapBranchClick)}>
             {renderOrder.map((object) => (
-              <BoardObject key={object.id} object={object} objects={byId} />
+              <BoardObject
+                key={object.id}
+                object={object}
+                objects={byId}
+                onMindMapBranchClick={onMindMapBranchClick}
+              />
             ))}
           </Layer>
         </Stage>

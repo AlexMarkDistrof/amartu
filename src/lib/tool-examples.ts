@@ -1,9 +1,9 @@
 import type { CanvasObject } from '../types';
-import type { toolShortcuts } from './board-keyboard';
+import type { ToolType } from '../stores/canvasStore';
 
 type ToolExample = {
   id: string;
-  tool: keyof typeof toolShortcuts;
+  tool: ToolType;
   category: (typeof TOOL_CATEGORIES)[number];
   keywords?: string;
   name: string;

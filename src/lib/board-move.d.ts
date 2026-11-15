@@ -11,6 +11,7 @@ export function moveSelection(
   anchorId: string,
   selectedIds: string[],
   objects: BoardObjects,
+  projectedObjects?: CanvasObject[],
 ): MoveSelection;
 
 export function moveObjects(

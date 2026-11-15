@@ -3,6 +3,7 @@ import { Y } from './yjs.mjs';
 import { getPool } from './db.mjs';
 import { getCurrentUser, getBoardRole } from './session-user.mjs';
 import { HttpError } from './http-error.mjs';
+import { projectBoardObject } from '../src/lib/structured-board.js';
 
 export async function handleBoardFeatures(
   request,
@@ -44,7 +45,9 @@ export async function handleBoardFeatures(
           version: 1,
           boardId,
           title: rows[0].title,
-          objects: Array.from(document.getMap('objects').values()),
+          objects: Array.from(document.getMap('objects').values(), (object) =>
+            projectBoardObject(object, document),
+          ),
         });
       } finally {
         document.destroy();

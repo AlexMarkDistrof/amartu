@@ -1,7 +1,11 @@
-import { Arrow, Ellipse, Group, Line, Rect, Text } from 'react-konva';
+import { Arrow, Ellipse, Group, Label, Line, Rect, Tag, Text } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
-import { connectorPoints } from '../lib/connectors.js';
+import { connectorGeometry, objectCornerRadius } from '../lib/connectors.js';
+import { MAX_CONNECTOR_LABEL_LENGTH } from '../lib/board-file.js';
 import type { CanvasObject } from '../types';
+import { objectTextColor } from '../lib/board-appearance';
+import { MindMapFigure } from './MindMapFigure';
+import { KanbanFigure } from './KanbanFigure';
 
 export function BoardObject({
   object: obj,
@@ -10,6 +14,8 @@ export function BoardObject({
   accent,
   editing = false,
   onTransformEnd,
+  mindMapBranch,
+  onMindMapBranchClick,
 }: {
   object: CanvasObject;
   objects: Pick<ReadonlyMap<string, CanvasObject>, 'get'>;
@@ -17,21 +23,69 @@ export function BoardObject({
   accent?: string;
   editing?: boolean;
   onTransformEnd?: (event: KonvaEventObject<Event>) => void;
+  mindMapBranch?: string;
+  onMindMapBranchClick?: (id: string) => void;
 }) {
   const isSelected = Boolean(accent);
-  if (obj.type === 'arrow') {
+  if (obj.type === 'kanban') return <KanbanFigure object={obj} accent={accent} />;
+  if (obj.type === 'mindmap')
     return (
-      <Arrow
-        id={obj.id}
-        x={obj.x}
-        y={obj.y}
-        points={connectorPoints(obj, objects)}
-        stroke={isSelected ? accent : obj.color}
-        fill={isSelected ? accent : obj.color}
-        strokeWidth={3}
-        pointerLength={10}
-        pointerWidth={10}
+      <MindMapFigure
+        object={obj}
+        selected={mindMapBranch}
+        accent={accent}
+        onBranchClick={onMindMapBranchClick}
       />
+    );
+  if (obj.type === 'arrow') {
+    const { points, label } = connectorGeometry(obj, objects);
+    const text =
+      typeof obj.connectorLabel === 'string'
+        ? obj.connectorLabel.slice(0, MAX_CONNECTOR_LABEL_LENGTH)
+        : '';
+    const labelWidth = Math.min(220, Math.max(36, text.length * 8 + 16));
+    const width = Math.min(12, Math.max(1, obj.strokeWidth || 3));
+    return (
+      <Group id={obj.id} x={obj.x} y={obj.y}>
+        <Arrow
+          name="connector-path"
+          points={points}
+          stroke={accent || obj.color}
+          fill={accent || obj.color}
+          strokeWidth={width}
+          hitStrokeWidth={Math.max(width, 14 / scale)}
+          lineJoin="round"
+          lineCap="round"
+          dash={obj.connectorStyle === 'dashed' ? [width * 3, width * 2] : undefined}
+          pointerAtEnding={obj.connectorEnd !== 'none'}
+          pointerLength={Math.max(10, width * 2.5)}
+          pointerWidth={Math.max(10, width * 2.5)}
+        />
+        {text && (
+          <Group name="connector-label" x={label.x} y={label.y}>
+            <Label y={-4}>
+              <Tag
+                cornerRadius={6}
+                pointerDirection="down"
+                fill="#ffffff"
+                stroke={accent || '#cbd5e1'}
+                strokeWidth={1}
+              />
+              <Text
+                width={labelWidth}
+                padding={6}
+                text={text}
+                fontSize={13}
+                fontFamily="Inter, sans-serif"
+                align="center"
+                wrap="word"
+                fill="#1e293b"
+                listening={false}
+              />
+            </Label>
+          </Group>
+        )}
+      </Group>
     );
   }
 
@@ -81,7 +135,7 @@ export function BoardObject({
           shadowBlur={6}
           shadowOpacity={0.1}
           shadowOffsetY={2}
-          cornerRadius={4}
+          cornerRadius={objectCornerRadius(obj)}
           stroke={isSelected ? accent : undefined}
           strokeWidth={isSelected ? 2 : 0}
         />
@@ -91,7 +145,7 @@ export function BoardObject({
           width={obj.width}
           height={obj.height}
           fill={obj.isTransparent ? 'transparent' : obj.color}
-          cornerRadius={8}
+          cornerRadius={objectCornerRadius(obj)}
           stroke={
             isSelected ? accent : obj.isTransparent ? obj.strokeColor || '#94a3b8' : 'transparent'
           }
@@ -188,16 +242,7 @@ export function BoardObject({
           fontSize={obj.fontSize || (obj.type === 'text' ? 24 : 16)}
           fontFamily={obj.fontFamily || 'Inter, sans-serif'}
           fontStyle={obj.isBold ? 'bold' : 'normal'}
-          fill={
-            obj.textColor ||
-            (obj.type === 'checkbox'
-              ? obj.checked
-                ? '#475569'
-                : '#1f2937'
-              : obj.type === 'text'
-                ? '#1f2937'
-                : '#000000')
-          }
+          fill={objectTextColor(obj)}
           wrap="word"
         />
       )}

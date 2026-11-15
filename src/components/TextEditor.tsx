@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCanvasStore } from '../stores/canvasStore';
 import { objectsMap } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import { objectFill, objectTextColor } from '../lib/board-appearance';
 
 export function TextEditor() {
   const { editingId, setEditingId, scale, stagePos } = useCanvasStore();
@@ -27,7 +28,7 @@ export function TextEditor() {
     if (editingId && (!obj || obj.isLocked)) setEditingId(null);
   }, [editingId, obj, setEditingId]);
 
-  if (!obj || obj.type === 'arrow') return null;
+  if (!obj || obj.type === 'arrow' || obj.type === 'kanban') return null;
 
   const handleBlur = () => {
     if (finished.current) return;
@@ -64,11 +65,11 @@ export function TextEditor() {
     fontWeight: obj.isBold ? 'bold' : 'normal',
     border: '2px solid #3b82f6',
     outline: 'none',
-    background: 'rgba(255, 255, 255, 0.9)',
+    background: objectFill(obj) ?? 'rgba(255, 255, 255, 0.9)',
     resize: 'none',
     overflow: 'hidden',
     textAlign: obj.align || (obj.type === 'text' || obj.type === 'checkbox' ? 'left' : 'center'),
-    color: obj.textColor || '#1f2937',
+    color: objectTextColor(obj),
     zIndex: 100,
     borderRadius: '4px',
     boxSizing: 'border-box',

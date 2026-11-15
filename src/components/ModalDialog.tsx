@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 export function ModalDialog({
@@ -7,6 +7,7 @@ export function ModalDialog({
   closeOnBackdrop = false,
   busy = false,
   onClose,
+  onKeyDown,
   children,
 }: {
   labelledBy: string;
@@ -14,6 +15,7 @@ export function ModalDialog({
   closeOnBackdrop?: boolean;
   busy?: boolean;
   onClose: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -29,6 +31,7 @@ export function ModalDialog({
       ref={ref}
       aria-labelledby={labelledBy}
       className={className}
+      onKeyDown={onKeyDown}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();

@@ -12,13 +12,14 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { TEMPLATE_CATEGORIES, TEMPLATES, type Template } from '../lib/templates';
 import { TOOL_CATEGORIES, TOOL_EXAMPLES } from '../lib/tool-examples';
 import { useCanvasStore, type LibraryMode } from '../stores/canvasStore';
-import { objectsMap, undoManager, ydoc } from '../lib/yjs';
-import { toolShortcuts } from '../lib/board-keyboard';
+import { boardObjects, objectsMap, putBoardObject, undoManager, ydoc } from '../lib/yjs';
+import { shortcutActions, useBoardShortcuts } from '../lib/board-keyboard';
 import { objectBounds } from '../lib/board-align';
 import { connectorPoints } from '../lib/connectors.js';
 import type { CanvasObject } from '../types';
 import { CanvasPreview } from './BoardCover';
 import { ModalDialog } from './ModalDialog';
+import { MIND_MAP_ROOT, mindMapChildren, visibleMindMapNodes } from '../lib/mind-map.js';
 
 type LibraryEntry = Template | (typeof TOOL_EXAMPLES)[number];
 const PINNED_TOOLS_KEY = 'amartu-pinned-tools';
@@ -75,7 +76,7 @@ function insertTemplate(template: Template, example: boolean) {
   const screenY = (screenTop + screenBottom) / 2;
   let worldX = (screenX - stagePos.x) / scale;
   const worldY = (screenY - stagePos.y) / scale;
-  const existing = [...objectsMap.values()];
+  const existing = boardObjects();
   const occupied = bounds(existing);
   if (
     existing.length &&
@@ -98,7 +99,7 @@ function insertTemplate(template: Template, example: boolean) {
   undoManager.stopCapturing();
   ydoc.transact(() => {
     for (const object of objects) {
-      objectsMap.set(object.id, { ...object, x: object.x + dx, y: object.y + dy, zIndex: nextZ++ });
+      putBoardObject({ ...object, x: object.x + dx, y: object.y + dy, zIndex: nextZ++ });
     }
   });
   undoManager.stopCapturing();
@@ -139,6 +140,50 @@ function searchWords(value: string) {
   );
 }
 
+function InteractiveMindMapPreview({ map }: { map: CanvasObject }) {
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const source = map.mindMapNodes ?? [];
+  const children = useMemo(() => mindMapChildren(source), [source]);
+  const previewObjects = useMemo(
+    () => [
+      { ...map, mindMapNodes: source.map((node) => ({ ...node, collapsed: folded.has(node.id) })) },
+    ],
+    [folded, map, source],
+  );
+  const visible = visibleMindMapNodes(previewObjects[0].mindMapNodes, source.length);
+  function toggle(nodeId: string) {
+    if (!children.has(nodeId)) return;
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
+  return (
+    <div
+      className="board-library-image relative"
+      role="region"
+      aria-label="Предпросмотр карты идей"
+    >
+      <CanvasPreview objects={previewObjects} onMindMapBranchClick={toggle} />
+      {children.has(MIND_MAP_ROOT) && (
+        <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-white p-1.5 text-xs text-gray-700 shadow-sm">
+          <button
+            type="button"
+            className="rounded px-2 py-1 hover:bg-gray-100"
+            aria-expanded={!folded.has(MIND_MAP_ROOT)}
+            onClick={() => toggle(MIND_MAP_ROOT)}
+          >
+            {folded.has(MIND_MAP_ROOT) ? 'Раскрыть пример' : 'Свернуть пример'}
+          </button>
+          <span role="status">Узлов видно — {visible.length}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TemplatesModal({
   initialMode,
   onClose,
@@ -153,6 +198,12 @@ export function TemplatesModal({
   const [selected, setSelected] = useState<LibraryEntry | null>(null);
   const [example, setExample] = useState(true);
   const [pinned, setPinned] = useState(readPinnedTools);
+  const { enabled, bindings } = useBoardShortcuts();
+  const selectedShortcut =
+    selected && 'tool' in selected && selected.id === selected.tool
+      ? shortcutActions.find((action) => action === selected.tool)
+      : undefined;
+  const shortcutKey = enabled && selectedShortcut ? bindings[selectedShortcut] : '';
   const library = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const cardToFocus = useRef<string>();
@@ -250,15 +301,17 @@ export function TemplatesModal({
               {mode === 'templates' ? 'Все шаблоны' : 'Все инструменты'}
             </button>
             <div className="board-library-detail">
-              <div className="board-library-image" aria-hidden="true">
-                {preview && <CanvasPreview objects={preview} />}
-              </div>
+              {preview && preview[0]?.type === 'mindmap' ? (
+                <InteractiveMindMapPreview key={preview[0].id} map={preview[0]} />
+              ) : (
+                <div className="board-library-image" aria-hidden="true">
+                  {preview && <CanvasPreview objects={preview} />}
+                </div>
+              )}
               <div className="board-library-detail-info">
                 <h3 ref={detailTitle} tabIndex={-1}>
                   {selected.name}
-                  {'tool' in selected && selected.id === selected.tool && (
-                    <kbd aria-hidden="true">{toolShortcuts[selected.tool]}</kbd>
-                  )}
+                  {shortcutKey && <kbd aria-hidden="true">{shortcutKey}</kbd>}
                 </h3>
                 <p>{selected.description}</p>
                 <ul>

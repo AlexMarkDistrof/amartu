@@ -24,7 +24,9 @@ async function createBoard(page, suffix, title) {
   await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
   await page.getByLabel('Название новой доски').fill(title);
   await page.getByRole('button', { name: 'Создать доску', exact: true }).click();
-  await expect(page.getByTitle(title, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: `Переименовать доску «${title}»`, exact: true }),
+  ).toBeVisible();
   await expectSaved(page);
 }
 
@@ -32,14 +34,367 @@ function expectSaved(page) {
   return expect(page.getByRole('status').getByText('Сохранено на сервере')).toBeVisible();
 }
 
-async function exportObjects(page) {
+async function exportObjects(page, shortcut = false) {
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Экспорт доски в JSON' }).click();
+  if (shortcut) await page.keyboard.press('KeyE');
+  else await page.getByRole('button', { name: 'Экспорт доски в JSON' }).click();
   const path = await (await pending).path();
   const { objects } = JSON.parse(await readFile(path, 'utf8'));
   await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
   return objects;
 }
+
+async function chooseShape(page, name) {
+  await page.keyboard.press('KeyS');
+  await page.getByRole('region', { name: 'Выбор фигуры' }).getByRole('button', { name }).click();
+}
+
+async function importExportFixture(page, extra = []) {
+  const objects = [
+    {
+      id: 'frame',
+      type: 'frame',
+      x: 300,
+      y: 210,
+      width: 360,
+      height: 220,
+      color: '#ffe7a0',
+      text: 'Обзор',
+    },
+    {
+      id: 'inside',
+      type: 'rect',
+      x: 330,
+      y: 240,
+      width: 90,
+      height: 70,
+      color: '#126a4a',
+      isLocked: true,
+      text: '<идеи> &\nВнутри\n\nНевидимый текст',
+      fontSize: 14,
+    },
+    {
+      id: 'edge',
+      type: 'sticky',
+      x: 630,
+      y: 300,
+      width: 80,
+      height: 60,
+      color: '#df2040',
+      text: 'На границе фрейма',
+    },
+    {
+      id: 'outside',
+      type: 'rect',
+      x: -1200,
+      y: 270,
+      width: 120,
+      height: 60,
+      color: '#245ad1',
+      text: 'За пределами фрейма',
+      comments: ['Служебный комментарий'],
+    },
+    ...extra,
+  ];
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'export-fixture.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'amartu',
+        version: 1,
+        objects: objects.map((object, zIndex) => ({ ...object, zIndex })),
+      }),
+    ),
+  });
+  await expect(
+    page.getByRole('status').getByText(`Добавлено объектов — ${objects.length}.`, { exact: false }),
+  ).toBeVisible();
+}
+
+async function downloadImage(page, dialog, format) {
+  const pending = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: `Скачать ${format}` }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toMatch(new RegExp(`\\.${format.toLowerCase()}$`));
+  return readFile(await download.path());
+}
+
+test('export PNG of a selected frame and the full board beyond the viewport', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `png-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Проверка PNG');
+  await importExportFixture(page);
+
+  // The import selected multiple objects. Select only the frame in an empty part of it.
+  await page.mouse.click(550, 390);
+  const open = page.getByRole('button', { name: 'Экспорт изображения' });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  await expect(dialog.getByLabel('Область').locator('option:checked')).toHaveText('Обзор (1)');
+  await dialog.getByLabel('Масштаб PNG').selectOption('2');
+  const frame = await downloadImage(page, dialog, 'PNG');
+  expect(frame.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  expect([frame.readUInt32BE(16), frame.readUInt32BE(20)]).toEqual([720, 440]);
+  const pixels = await page.evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(
+        new Blob([Uint8Array.from(bytes)], { type: 'image/png' }),
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return [
+        [10, 10],
+        [70, 70],
+        [700, 220],
+      ].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+    },
+    [...frame],
+  );
+  expect(pixels).toEqual([
+    [255, 231, 160, 255],
+    [18, 106, 74, 255],
+    [255, 231, 160, 255],
+  ]);
+
+  await open.click();
+  await dialog.getByLabel('Область').selectOption('');
+  await dialog.getByLabel('Фон').selectOption('transparent');
+  const board = await downloadImage(page, dialog, 'PNG');
+  expect(board.readUInt32BE(16)).toBeGreaterThan(1900);
+  expect(board.readUInt32BE(20)).toBeGreaterThan(220);
+  expect(await exportObjects(page, true)).toHaveLength(4);
+});
+
+test('export SVG vectors without hidden board data and reject an oversized PNG', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `svg-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Проверка SVG');
+  await importExportFixture(page, [
+    {
+      id: 'wide',
+      type: 'frame',
+      x: 1600,
+      y: 210,
+      width: 9000,
+      height: 300,
+      color: '#ffffff',
+      text: 'Широкий',
+    },
+    {
+      id: 'rotated-frame',
+      type: 'frame',
+      x: -300,
+      y: 550,
+      width: 160,
+      height: 100,
+      rotation: 90,
+      color: '#ffffff',
+      text: 'Поворот',
+    },
+    {
+      id: 'rotated-child',
+      type: 'rect',
+      x: -315,
+      y: 565,
+      width: 60,
+      height: 35,
+      rotation: 90,
+      color: '#6b247c',
+      text: 'Да',
+      fontSize: 10,
+    },
+    { id: 'circle', type: 'circle', x: 520, y: 240, width: 60, height: 60, color: '#ff7400' },
+    {
+      id: 'pen',
+      type: 'pen',
+      x: 400,
+      y: 353,
+      width: 60,
+      height: 20,
+      color: '#314ca8',
+      points: [0, 0, 20, 20, 60, 0],
+    },
+    {
+      id: 'invisible-pen',
+      type: 'pen',
+      x: -5000,
+      y: 250,
+      width: 50,
+      height: 15,
+      color: '#bb0088',
+      opacity: 0,
+      points: [0, 0, 50, 15],
+    },
+    {
+      id: 'link',
+      type: 'arrow',
+      x: 400,
+      y: 260,
+      width: 145,
+      height: 15,
+      color: '#5e4978',
+      points: [0, 0, 145, 15],
+      startObjectId: 'inside',
+      endObjectId: 'circle',
+      connectorLabel: 'Вместе',
+      connectorStyle: 'dashed',
+    },
+    {
+      id: 'external-link',
+      type: 'arrow',
+      x: 300,
+      y: 265,
+      width: 90,
+      height: 30,
+      color: '#5e4978',
+      points: [0, 0, 90, 30],
+      startObjectId: 'outside',
+      endObjectId: 'inside',
+      connectorLabel: 'Внешняя связь',
+    },
+    {
+      id: 'mind',
+      type: 'mindmap',
+      x: 780,
+      y: 310,
+      width: 300,
+      height: 200,
+      color: '#aabbcc',
+      mindMapNodes: [
+        {
+          id: 'root',
+          parentId: null,
+          order: 0,
+          text: 'Карта идей',
+          collapsed: false,
+          style: 'round',
+        },
+        {
+          id: 'branch',
+          parentId: 'root',
+          order: 0,
+          text: 'Видимая ветвь',
+          collapsed: true,
+          style: 'box',
+        },
+        {
+          id: 'hidden',
+          parentId: 'branch',
+          order: 0,
+          text: 'Свёрнутая ветвь',
+          collapsed: false,
+          style: 'plain',
+        },
+      ],
+    },
+    {
+      id: 'kanban',
+      type: 'kanban',
+      x: 780,
+      y: 520,
+      width: 300,
+      height: 310,
+      color: '#aabbcc',
+      kanban: {
+        columns: [{ id: 'planned', title: 'В планах', order: 0, limit: null }],
+        cards: Array.from({ length: 7 }, (_, order) => ({
+          id: `card-${order}`,
+          columnId: 'planned',
+          order,
+          title: order === 6 ? 'Скрытая карточка' : `Задача ${order}`,
+        })),
+      },
+    },
+  ]);
+
+  const open = page.getByRole('button', { name: 'Экспорт изображения' });
+  const dialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  await open.click();
+  await dialog.getByLabel('Область').selectOption({ label: 'Широкий (2)' });
+  await dialog.getByRole('button', { name: 'Скачать PNG' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Изображение слишком большое для PNG');
+  await dialog.getByLabel('Область').selectOption({ label: 'Обзор (1)' });
+  await dialog.getByLabel('Формат').selectOption('svg');
+  await dialog.getByLabel('Фон').selectOption('white');
+  const frame = (await downloadImage(page, dialog, 'SVG')).toString('utf8');
+
+  const details = await page.evaluate(async (markup) => {
+    const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+    const svg = doc.documentElement;
+    const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return {
+        viewBox: svg.getAttribute('viewBox'),
+        size: [image.width, image.height],
+        ellipse: svg.querySelectorAll('ellipse').length,
+        dash: svg.querySelector('path[stroke-dasharray]')?.getAttribute('stroke-dasharray'),
+        text: [...svg.querySelectorAll('tspan')].map((span) => span.textContent).join(' '),
+        pixels: [
+          [10, 10],
+          [35, 35],
+        ].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]),
+      };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, frame);
+  expect(details).toMatchObject({
+    viewBox: '0 0 360 220',
+    size: [360, 220],
+    ellipse: 1,
+    dash: '9 6',
+    pixels: [
+      [255, 255, 255, 255],
+      [18, 106, 74, 255],
+    ],
+  });
+  expect(details.text).toContain('<идеи> &');
+  expect(details.text).toContain('Вместе');
+  expect(frame).toContain('Q ');
+  expect(frame).not.toMatch(/На границе|За пределами|Внешняя связь|Служебный комментарий/);
+
+  await open.click();
+  await dialog.getByLabel('Область').selectOption('');
+  await dialog.getByLabel('Формат').selectOption('svg');
+  await dialog.getByLabel('Фон').selectOption('transparent');
+  const board = (await downloadImage(page, dialog, 'SVG')).toString('utf8');
+  expect(board).toMatch(/viewBox="-12\d\d /);
+  expect(board).toContain('Карта идей');
+  expect(board).toContain('Видимая ветвь');
+  expect(board).toContain('Внешняя связь');
+  expect(board).toContain('Задача 0');
+  expect(board).not.toMatch(
+    /Свёрнутая ветвь|Скрытая карточка|Служебный комментарий|Невидимый текст/,
+  );
+  expect(board).not.toMatch(/<(?:image|style|script|foreignObject|a)\b|\bhref=|<!DOCTYPE/i);
+  expect(board).toContain('&lt;идеи&gt;');
+
+  await open.click();
+  await dialog.getByLabel('Область').selectOption({ label: 'Поворот (3)' });
+  await dialog.getByLabel('Формат').selectOption('svg');
+  const rotated = (await downloadImage(page, dialog, 'SVG')).toString('utf8');
+  expect(rotated).toContain('viewBox="0 0 160 100"');
+  expect(rotated).toContain('fill="#6b247c"');
+  expect(rotated).not.toContain('Вместе');
+});
 
 async function editText(page, x, y, text) {
   await page.mouse.dblclick(x, y);
@@ -155,6 +510,17 @@ test('update board permissions in an open tab after the owner changes a role', a
     await setRole('viewer', 'Читатель');
     await expect(colleague.getByRole('status').getByText('Просмотр')).toBeVisible();
     await expect(colleague.getByRole('button', { name: 'Стикер', exact: true })).toHaveCount(0);
+    await expect(colleague.getByRole('button', { name: 'Добавить объекты из JSON' })).toHaveCount(
+      0,
+    );
+    await expect(colleague.getByLabel('Импорт файла доски')).toHaveCount(0);
+    expect(await exportObjects(colleague, true)).toHaveLength(1);
+    await colleague.getByRole('button', { name: 'Экспорт изображения' }).click();
+    const imageDialog = colleague.getByRole('dialog', { name: 'Экспорт изображения' });
+    await imageDialog.getByLabel('Формат').selectOption('svg');
+    expect((await downloadImage(colleague, imageDialog, 'SVG')).toString('utf8')).toContain(
+      '<rect',
+    );
     await colleague.getByRole('button', { name: 'Комментарии', exact: true }).click();
     await expect(colleague.getByLabel('Новый комментарий')).toHaveCount(0);
 
@@ -237,6 +603,297 @@ test('drag a selection with a frame and connector, then undo and redo it as one 
   await page.reload();
   await expectSaved(page);
   expect(await exportObjects(page)).toEqual(expected);
+});
+
+test('create a colored note and shape, format their connector and move the note', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `diagram-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Схема из двух объектов');
+
+  await page.getByRole('button', { name: 'Стикер', exact: true }).click();
+  await page.getByRole('button', { name: 'Цвет стикера #bbf7d0', exact: true }).click();
+  await page.mouse.click(360, 340);
+
+  await page.keyboard.press('KeyS');
+  const shapes = page.getByRole('region', { name: 'Выбор фигуры' });
+  await shapes.getByLabel('Свой цвет фигуры').fill('#c4b5fd');
+  await shapes.getByRole('button', { name: 'Круг', exact: true }).click();
+  await page.mouse.click(590, 345);
+
+  await page.keyboard.press('KeyA');
+  await page.mouse.move(420, 400);
+  await page.mouse.down();
+  await page.mouse.move(650, 400, { steps: 8 });
+  await page.mouse.up();
+  await expectSaved(page);
+  const [sticky, circle, arrow] = await exportObjects(page, true);
+  expect(sticky).toMatchObject({ type: 'sticky', color: '#bbf7d0' });
+  expect(circle).toMatchObject({ type: 'circle', color: '#c4b5fd' });
+  expect(arrow).toMatchObject({ type: 'arrow', startObjectId: sticky.id, endObjectId: circle.id });
+
+  await page.keyboard.press('KeyV');
+  await expect(page.getByRole('button', { name: 'Выделение', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.mouse.click(550, 410);
+  const formatting = page.getByRole('button', { name: 'Оформление связи' });
+  await formatting.click();
+  await page.getByRole('combobox', { name: 'Траектория' }).selectOption('elbow');
+  await page.getByRole('combobox', { name: 'Линия', exact: true }).selectOption('dashed');
+  await page.getByRole('combobox', { name: 'Окончание' }).selectOption('none');
+  await page.getByRole('combobox', { name: 'Толщина' }).selectOption('5');
+  await page.getByRole('button', { name: 'Цвет связи #0f766e' }).click();
+  const label = page.getByLabel('Подпись связи');
+  await label.fill('Передать задачу');
+  await label.press('Enter');
+  await expectSaved(page);
+  await formatting.press('Control+KeyZ');
+  await expect(label).toHaveValue('');
+  await formatting.press('Control+Shift+KeyZ');
+  await expect(label).toHaveValue('Передать задачу');
+  const expectedConnector = {
+    ...arrow,
+    connectorRoute: 'elbow',
+    connectorStyle: 'dashed',
+    connectorEnd: 'none',
+    strokeWidth: 5,
+    color: '#0f766e',
+    connectorLabel: 'Передать задачу',
+  };
+  await formatting.click();
+  await page.mouse.click(900, 610);
+  await expect(formatting).toHaveCount(0);
+  await page.mouse.click(550, 397);
+  await expect(formatting).toBeVisible();
+
+  await page.mouse.move(420, 400);
+  await page.mouse.down();
+  await page.mouse.move(410, 295, { steps: 8 });
+  await page.mouse.up();
+  await expectSaved(page);
+  const [movedSticky, unchangedCircle, attachedArrow] = await exportObjects(page, true);
+  expect(movedSticky).toMatchObject({ id: sticky.id, x: sticky.x - 10, y: sticky.y - 105 });
+  expect(unchangedCircle).toEqual(circle);
+  expect(attachedArrow).toEqual(expectedConnector);
+
+  await page.getByRole('button', { name: 'Форма и размер' }).click();
+  await page.getByRole('combobox', { name: 'Ширина объекта' }).selectOption('220');
+  await page.getByRole('combobox', { name: 'Скругление' }).selectOption('16');
+  await page.getByTitle('Цвет фона', { exact: true }).click();
+  await page.getByRole('button', { name: 'Цвет фона #000000', exact: true }).click();
+  await expectSaved(page);
+  await page.mouse.dblclick(390, 285);
+  const editor = page.getByRole('textbox');
+  await expect(editor).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(editor).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await editor.press('Escape');
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  const afterReload = await exportObjects(page, true);
+  expect(afterReload).toContainEqual(expectedConnector);
+  expect(afterReload).toContainEqual({
+    ...movedSticky,
+    width: 220,
+    height: 220,
+    cornerRadius: 16,
+    color: '#000000',
+    isTransparent: false,
+  });
+});
+
+test('edit a mind map tree on the canvas and undo a branch deletion', async ({ page, app }) => {
+  const suffix = randomUUID();
+  await register(page, app, `mindmap-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Ветви проекта');
+  await page.getByRole('button', { name: 'Карта идей', exact: true }).click();
+  await page.mouse.click(310, 260);
+  const controls = page.getByRole('region', { name: 'Редактирование карты идей' });
+  const text = controls.getByRole('textbox', { name: 'Текст ветви' });
+  const branches = controls.getByRole('combobox', { name: 'Ветвь карты' });
+  const rename = async (value) => {
+    await text.fill(value);
+    await text.press('Enter');
+    await expect(text).toHaveValue(value);
+  };
+  await rename('Запуск проекта');
+  await page.getByRole('button', { name: 'Добавить дочернюю ветвь на холсте' }).click();
+  await expect(text).toHaveValue('Новая ветвь');
+  await rename('Исследование');
+  const research = await branches.inputValue();
+  await page.mouse.click(620, 282);
+  await page.keyboard.press('Tab');
+  await expect(text).toHaveValue('Новая ветвь');
+  await rename('Поговорить с командой');
+  await page.mouse.click(620, 282);
+  await expect(branches).toHaveValue(research);
+  await page.keyboard.press('Enter');
+  await expect(text).toHaveValue('Новая ветвь');
+  await rename('Разработка');
+  const development = await branches.inputValue();
+  await controls.getByRole('button', { name: 'Ветвь выше' }).click();
+  await expect(branches.getByRole('option')).toHaveText([
+    'Запуск проекта',
+    '– Разработка',
+    '– Исследование',
+    '– – Поговорить с командой',
+  ]);
+
+  await branches.selectOption(research);
+  await controls.getByRole('button', { name: 'Свернуть ветвь' }).click();
+  await expect(branches.getByRole('option', { name: /Поговорить/ })).toHaveCount(0);
+  await controls.getByRole('button', { name: 'Раскрыть ветвь' }).click();
+  await branches.selectOption({ label: '– – Поговорить с командой' });
+  await controls.getByRole('combobox', { name: 'Родительская ветвь' }).selectOption(development);
+  await controls.getByRole('combobox', { name: 'Стиль узла' }).selectOption('plain');
+  await controls.getByRole('button', { name: 'Удалить ветвь' }).click();
+  await expect(branches.getByRole('option', { name: /Поговорить/ })).toHaveCount(0);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  await expect(branches.getByRole('option', { name: /Поговорить/ })).toHaveCount(1);
+  await page.mouse.move(351, 282);
+  await page.mouse.down();
+  await page.mouse.move(385, 312, { steps: 6 });
+  await page.mouse.up();
+  await expectSaved(page);
+  const [map] = await exportObjects(page);
+  expect(map).toMatchObject({ type: 'mindmap', text: 'Запуск проекта', x: 344, y: 290 });
+  expect(map.mindMapNodes).toContainEqual(
+    expect.objectContaining({
+      text: 'Поговорить с командой',
+      parentId: development,
+      style: 'plain',
+    }),
+  );
+  await page.reload();
+  await expectSaved(page);
+  expect(await exportObjects(page)).toEqual([map]);
+});
+
+test('use a mind map template, share edits and retain its branches in snapshots and JSON', async ({
+  page,
+  browser,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `mindmap-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Совместная карта идей');
+  const boardUrl = page.url();
+  const boardPath = `/api/boards/${new URL(boardUrl).searchParams.get('board')}`;
+  const readBoard = (path) =>
+    page.evaluate(async (url) => {
+      const response = await fetch(url, { credentials: 'include' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    }, `${app.config.apiUrl}${boardPath}${path}`);
+
+  const templates = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  async function openMindMap() {
+    await page.getByRole('button', { name: 'Шаблоны', exact: true }).click();
+    await templates.getByRole('button', { name: 'Карта идей', exact: true }).click();
+  }
+  await openMindMap();
+  const preview = templates.getByRole('region', { name: 'Предпросмотр карты идей' });
+  await expect(preview.getByRole('status')).toHaveText('Узлов видно — 7');
+  await preview.getByRole('button', { name: 'Свернуть пример' }).click();
+  await expect(preview.getByRole('status')).toHaveText('Узлов видно — 1');
+  await preview.getByRole('button', { name: 'Раскрыть пример' }).click();
+  await templates.getByRole('radio', { name: 'Пустой' }).check();
+  await templates.getByRole('button', { name: 'Добавить на доску' }).click();
+  expect((await exportObjects(page))[0].mindMapNodes).toEqual([
+    expect.objectContaining({ id: 'root', text: 'Центральная идея' }),
+  ]);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  await openMindMap();
+  await templates.getByRole('radio', { name: 'С примером' }).check();
+  await templates.getByRole('button', { name: 'Добавить на доску' }).click();
+  await expectSaved(page);
+  const [map] = await exportObjects(page);
+  expect(map.mindMapNodes).toHaveLength(7);
+
+  const { board } = await readBoard('');
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    const email = `mindmap-peer-${suffix}@example.test`;
+    await register(peer, app, email, 'Коллега');
+    const setRole = async (role) => {
+      const status = await page.evaluate(
+        async ({ url, email, role }) => {
+          const response = await fetch(url, {
+            credentials: 'include',
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email, role }),
+          });
+          return response.status;
+        },
+        { url: `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`, email, role },
+      );
+      expect(status).toBe(200);
+    };
+    await setRole('editor');
+    await peer.goto(boardUrl);
+    await expectSaved(peer);
+    await peer.mouse.click(map.x + 55, map.y + 20);
+    const ownerControls = page.getByRole('region', { name: 'Редактирование карты идей' });
+    const peerControls = peer.getByRole('region', { name: 'Редактирование карты идей' });
+    const ownerTitle = ownerControls.getByRole('textbox', { name: 'Текст ветви' });
+    const peerTitle = peerControls.getByRole('textbox', { name: 'Текст ветви' });
+    await expect(peerTitle).toHaveValue('Запуск новой функции');
+    await ownerTitle.fill('План запуска');
+    await Promise.all([
+      ownerTitle.press('Enter'),
+      peerControls.getByRole('combobox', { name: 'Стиль узла' }).selectOption('box'),
+    ]);
+    await expect(peerTitle).toHaveValue('План запуска');
+    await expect(ownerControls.getByRole('combobox', { name: 'Стиль узла' })).toHaveValue('box');
+    await ownerControls.getByRole('button', { name: 'Свернуть ветвь' }).click();
+    await expect(
+      peerControls.getByRole('combobox', { name: 'Ветвь карты' }).getByRole('option'),
+    ).toHaveCount(1);
+    await expectSaved(page);
+    expect((await readBoard('/cover')).objects[0].mindMapNodes).toHaveLength(1);
+
+    await page.getByRole('button', { name: 'История', exact: true }).click();
+    const history = page.getByRole('dialog', { name: 'Снимки холста' });
+    await history.getByLabel('Название снимка').fill('Карта с ветвями');
+    await history.getByRole('button', { name: 'Создать снимок' }).click();
+    await expect(history.getByText('Карта с ветвями', { exact: true })).toBeVisible();
+    const { snapshots } = await readBoard('/snapshots');
+    const snapshot = await readBoard(`/snapshots/${snapshots[0].id}`);
+    expect(snapshot.objects[0].mindMapNodes).toHaveLength(7);
+    await history.getByRole('button', { name: 'Закрыть историю' }).click();
+    await ownerTitle.fill('Изменение после снимка');
+    await ownerTitle.press('Enter');
+    await expect(peerTitle).toHaveValue('Изменение после снимка');
+    await page.getByRole('button', { name: 'История', exact: true }).click();
+    page.once('dialog', (dialog) => void dialog.accept());
+    await history.getByRole('button', { name: 'Восстановить' }).click();
+    await expect(history).toHaveCount(0);
+    await expect(peerTitle).toHaveValue('План запуска');
+
+    await setRole('viewer');
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(peerControls).toHaveCount(0);
+    const [exported] = await exportObjects(page);
+    expect(exported.mindMapNodes).toEqual(snapshot.objects[0].mindMapNodes);
+    await page.getByLabel('Импорт файла доски').setInputFiles({
+      name: 'mind-map.amartu.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects: [exported] })),
+    });
+    await expectSaved(page);
+    await expect.poll(async () => (await exportObjects(peer)).length).toBe(2);
+    const [original, copy] = await exportObjects(page);
+    expect(copy.id).not.toBe(original.id);
+    expect(copy.mindMapNodes).toEqual(original.mindMapNodes);
+  } finally {
+    await peerContext.close();
+  }
 });
 
 test('board dialogs contain keyboard focus and return it on Escape', async ({ page, app }) => {
@@ -341,7 +998,7 @@ test('workspace cards render saved canvas contents and reflect board edits', asy
   await expectSaved(page);
   await page.keyboard.press('KeyN');
   await page.mouse.click(320, 350);
-  await page.keyboard.press('KeyO');
+  await chooseShape(page, 'Круг');
   await page.mouse.click(550, 380);
   await expectSaved(page);
 
@@ -639,8 +1296,8 @@ test('search the catalog and insert every illustrated template as editable objec
   await page.keyboard.press('Escape');
 
   const templates = [
-    ['Карта идей', 'Центральная идея'],
-    ['Канбан-доска', 'В работе'],
+    ['Карта идей', 'Запуск новой функции'],
+    ['Канбан-доска', 'Канбан-доска'],
     ['SWOT-анализ', 'Возможности'],
     ['Ретроспектива', 'Что получилось'],
     ['Карта пути клиента', 'Первый результат'],
@@ -674,6 +1331,136 @@ test('search the catalog and insert every illustrated template as editable objec
       expect(await exportObjects(page)).toEqual([]);
     });
   }
+});
+
+test('operate a kanban template with drag, limits, undo and JSON', async ({
+  page,
+  browser,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `kanban-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска для задач');
+  const boardUrl = page.url();
+  const boardId = new URL(boardUrl).searchParams.get('board');
+  const library = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  async function insert(example) {
+    await page.getByRole('button', { name: 'Шаблоны', exact: true }).click();
+    await library.getByRole('button', { name: 'Канбан-доска', exact: true }).click();
+    await library.getByRole('radio', { name: example ? 'С примером' : 'Пустой' }).check();
+    await library.getByRole('button', { name: 'Добавить на доску' }).click();
+  }
+  await insert(false);
+  const [empty] = await exportObjects(page);
+  expect(empty.kanban.columns).toHaveLength(3);
+  expect(empty.kanban.cards).toHaveLength(0);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  await insert(true);
+  await page.getByRole('button', { name: 'Открыть Канбан' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Канбан', exact: true });
+  const column = (name) => dialog.getByRole('region', { name: `Колонка ${name}`, exact: true });
+  await dialog.getByRole('button', { name: 'Колонка', exact: true }).click();
+  await dialog.getByRole('textbox', { name: 'Новая колонка' }).fill('Перепроверка');
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  const review = column('Перепроверка');
+  await review.getByRole('button', { name: 'Настроить колонку Перепроверка' }).click();
+  await review.getByRole('spinbutton', { name: 'Лимит задач' }).fill('1');
+  await review.getByRole('button', { name: 'Сохранить', exact: true }).click();
+
+  const task = column('В планах').getByRole('button', {
+    name: 'Подготовить материалы',
+    exact: true,
+  });
+  await task.dragTo(review, { targetPosition: { x: 200, y: 9 } });
+  await expect(
+    review.getByRole('button', { name: 'Подготовить материалы', exact: true }),
+  ).toBeVisible();
+  await review.getByRole('button', { name: 'Добавить карточку' }).click();
+  await review.getByRole('textbox', { name: 'Новая карточка' }).fill('Сверить отчёт');
+  await review.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(review.getByText('Лимит превышен')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Отменить действие Канбана' }).click();
+  await expect(review.getByText('Лимит превышен')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Повторить действие Канбана' }).click();
+  await expect(review.getByText('Лимит превышен')).toBeVisible();
+
+  await review.getByRole('button', { name: 'Сверить отчёт' }).press('Enter');
+  await review.getByRole('button', { name: 'Карточку выше' }).press('Enter');
+  const title = review.getByRole('textbox', { name: 'Название карточки' });
+  await title.fill('Сверить итоговый отчёт');
+  await title.press('Enter');
+  await expect(review.getByRole('listitem').first()).toHaveText('Сверить итоговый отчёт');
+  await review.getByRole('button', { name: 'Сверить итоговый отчёт' }).press('Enter');
+  await review.getByRole('combobox', { name: 'Статус карточки' }).selectOption({ label: 'Готово' });
+  await expect(
+    column('Готово').getByRole('button', { name: 'Сверить итоговый отчёт' }),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Закрыть Канбан' }).click();
+  await expectSaved(page);
+  const [stored] = await exportObjects(page);
+  expect(stored.kanban.cards).toContainEqual(
+    expect.objectContaining({ title: 'Сверить итоговый отчёт', columnId: 'status-2' }),
+  );
+  await page.reload();
+  await expectSaved(page);
+  expect(await exportObjects(page)).toEqual([stored]);
+
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    const email = `kanban-view-${suffix}@example.test`;
+    await register(peer, app, email, 'Коллега');
+    const grantStatus = await page.evaluate(
+      async ({ apiUrl, boardId, email }) => {
+        const response = await fetch(`${apiUrl}/api/boards/${boardId}`, { credentials: 'include' });
+        const { board } = await response.json();
+        const grant = await fetch(`${apiUrl}/api/workspaces/${board.workspaceId}/members`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email, role: 'viewer' }),
+        });
+        return grant.status;
+      },
+      { apiUrl: app.config.apiUrl, boardId, email },
+    );
+    expect(grantStatus).toBe(200);
+    await peer.goto(boardUrl);
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await peer.mouse.click(stored.x + 40, stored.y + 25);
+    const view = peer.getByRole('dialog', { name: 'Канбан' });
+    await expect(view.getByRole('listitem').getByText('Сверить итоговый отчёт')).toBeVisible();
+    await expect(view.getByRole('button', { name: 'Добавить карточку' })).toHaveCount(0);
+    await view.getByRole('button', { name: 'Закрыть Канбан' }).click();
+    expect(await exportObjects(peer)).toEqual([stored]);
+  } finally {
+    await peerContext.close();
+  }
+
+  const history = page.getByRole('dialog', { name: 'Снимки холста' });
+  const openHistory = page.getByRole('button', { name: 'История', exact: true });
+  await openHistory.click();
+  await history.getByLabel('Название снимка').fill('Первоначальный Канбан');
+  await history.getByRole('button', { name: 'Создать снимок' }).click();
+  await expect(history.getByText('Первоначальный Канбан', { exact: true })).toBeVisible();
+  await history.getByRole('button', { name: 'Закрыть историю' }).click();
+
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'kanban.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects: [stored] })),
+  });
+  await expectSaved(page);
+  const [original, copied] = await exportObjects(page);
+  expect(copied.id).not.toBe(original.id);
+  expect(copied.kanban).toEqual(original.kanban);
+
+  await openHistory.click();
+  page.once('dialog', (message) => void message.accept());
+  await history.getByRole('button', { name: 'Восстановить', exact: true }).click();
+  await expect(history).toHaveCount(0);
+  await expectSaved(page);
+  expect(await exportObjects(page)).toEqual([stored]);
 });
 
 test('edit and check a blank checklist and persist pinned tools', async ({ page, app }) => {
@@ -730,7 +1517,7 @@ test('edit and check a blank checklist and persist pinned tools', async ({ page,
   await expect(tools.getByRole('button', { name: 'Ромб', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await page.keyboard.press('KeyD');
+  await chooseShape(page, 'Ромб');
   await page.mouse.move(920, 470);
   await page.mouse.down();
   await page.mouse.move(1060, 550, { steps: 6 });
@@ -750,11 +1537,14 @@ test('edit and check a blank checklist and persist pinned tools', async ({ page,
   expect(await exportObjects(page)).toEqual(original);
 });
 
-test('align selected objects from the canvas menu and undo in one step', async ({ page, app }) => {
+test('align selected objects from both canvas menus and undo in one step', async ({
+  page,
+  app,
+}) => {
   const suffix = randomUUID();
   await register(page, app, `align-${suffix}@example.test`, 'Автор');
   await createBoard(page, suffix, 'Доска для выравнивания');
-  await page.keyboard.press('KeyR');
+  await chooseShape(page, 'Прямоугольник');
   await page.mouse.click(320, 310);
   await page.mouse.click(540, 450);
   const original = await exportObjects(page);
@@ -763,7 +1553,16 @@ test('align selected objects from the canvas menu and undo in one step', async (
   await page.keyboard.down('Shift');
   await page.mouse.click(565, 477);
   await page.keyboard.up('Shift');
+  const alignment = page.getByRole('group', { name: 'Выравнивание объектов' });
+  await alignment.getByRole('button', { name: 'По левому краю', exact: true }).press('Enter');
+  expect((await exportObjects(page)).map(({ x, y }) => [x, y])).toEqual([
+    [320, 310],
+    [320, 450],
+  ]);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual(original);
   await page.mouse.click(350, 339, { button: 'right' });
+  await expect(alignment).toHaveCount(0);
   await page.getByText('Выровнять', { exact: true }).click();
   await page.getByRole('button', { name: 'По верхнему краю', exact: true }).click();
   expect((await exportObjects(page)).map(({ x, y }) => [x, y])).toEqual([
@@ -930,7 +1729,6 @@ test('tool shortcuts select tools by physical key and respect text fields and di
   for (const [key, name] of [
     ['N', 'Стикер'],
     ['T', 'Текст'],
-    ['R', 'Фигуры'],
     ['A', 'Стрелка'],
     ['P', 'Рисование'],
     ['F', 'Фрейм'],
@@ -941,14 +1739,33 @@ test('tool shortcuts select tools by physical key and respect text fields and di
     await expect(tool(name)).toHaveAttribute('aria-keyshortcuts', key);
   }
   await page.evaluate(() =>
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'щ', code: 'KeyO' })),
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ы', code: 'KeyS' })),
   );
+  const shapes = page.getByRole('region', { name: 'Выбор фигуры' });
+  await expect(tool('Фигуры')).toHaveAttribute('aria-keyshortcuts', 'S');
+  await expect(tool('Фигуры')).toHaveAttribute('aria-expanded', 'true');
+  await expect(tool('Выделение')).toHaveAttribute('aria-pressed', 'true');
+  await expect(shapes.getByRole('button', { name: 'Прямоугольник' })).toBeFocused();
+  await expect(shapes.getByRole('button', { name: 'Круг' })).not.toHaveAttribute(
+    'aria-keyshortcuts',
+  );
+  await page.keyboard.press('Escape');
+  await expect(shapes).toHaveCount(0);
+  await expect(tool('Фигуры')).toBeFocused();
+  await page.keyboard.press('KeyS');
+  await page.keyboard.press('Tab');
+  await expect(shapes.getByRole('button', { name: 'Круг' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(tool('Фигуры')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.click(320, 330);
-  await page.keyboard.press('KeyG');
+  await chooseShape(page, 'Треугольник');
   await page.mouse.click(510, 330);
   await page.keyboard.press('KeyT');
+  await expect(tool('Текст')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.click(720, 330);
+  await expectSaved(page);
   await page.keyboard.press('KeyV');
+  await expect(tool('Выделение')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.dblclick(740, 350);
   const editor = page.getByRole('textbox');
   await expect(editor).toBeFocused();
@@ -970,4 +1787,99 @@ test('tool shortcuts select tools by physical key and respect text fields and di
     expect.objectContaining({ type: 'triangle' }),
     expect.objectContaining({ type: 'text', text: 'Текстp' }),
   ]);
+});
+
+test('remap and disable shortcuts and use the existing JSON transfer actions', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `keyboard-${suffix}@example.test`, 'Клавиатура');
+  await createBoard(page, suffix, 'Настройки клавиш');
+  const settings = page.getByRole('button', { name: 'Горячие клавиши', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Горячие клавиши' });
+  const sticky = page.getByRole('button', { name: 'Стикер', exact: true });
+
+  await settings.click();
+  const stickyBinding = dialog.getByLabel('Стикер', { exact: true });
+  await expect(stickyBinding.locator('option[value="V"]')).toBeDisabled();
+  await stickyBinding.selectOption('B');
+  await dialog.getByLabel('Фрейм', { exact: true }).selectOption('');
+  await dialog.getByRole('button', { name: 'Готово' }).click();
+  await expect(settings).toBeFocused();
+  await page.reload();
+  await expectSaved(page);
+  await expect(sticky).toHaveAttribute('aria-keyshortcuts', 'B');
+  await expect(page.getByRole('button', { name: 'Фрейм', exact: true })).not.toHaveAttribute(
+    'aria-keyshortcuts',
+  );
+  await page.keyboard.press('KeyN');
+  await page.keyboard.press('KeyF');
+  await expect(page.getByRole('button', { name: 'Выделение', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.keyboard.press('KeyB');
+  await expect(sticky).toHaveAttribute('aria-pressed', 'true');
+
+  const importButton = page.getByRole('button', { name: 'Добавить объекты из JSON' });
+  await expect(importButton).toHaveAttribute('aria-keyshortcuts', 'I');
+  const [file] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    importButton.press('KeyI'),
+  ]);
+  await file.setFiles({
+    name: 'keyboard.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'amartu',
+        version: 1,
+        objects: [
+          {
+            id: 'note',
+            type: 'sticky',
+            color: '#fef08a',
+            x: 350,
+            y: 340,
+            width: 150,
+            height: 100,
+            zIndex: 1,
+            text: 'Импорт с клавиатуры',
+          },
+        ],
+      }),
+    ),
+  });
+  await expect(page.getByText('Добавлено объектов — 1.', { exact: false })).toBeVisible();
+  expect(await exportObjects(page, true)).toEqual([
+    expect.objectContaining({ text: 'Импорт с клавиатуры' }),
+  ]);
+
+  await settings.click();
+  await dialog.getByLabel('Буквенные клавиши на доске').uncheck();
+  await expect(stickyBinding).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Готово' }).click();
+  await expect(sticky).not.toHaveAttribute('aria-keyshortcuts');
+  await page.keyboard.press('KeyV');
+  await expect(sticky).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'я', code: 'KeyZ', ctrlKey: true, cancelable: true }),
+    ),
+  );
+  expect(await exportObjects(page)).toEqual([]);
+  await page.keyboard.press('Control+Shift+KeyZ');
+  expect(await exportObjects(page)).toHaveLength(1);
+
+  await settings.click();
+  await dialog.getByRole('button', { name: 'Сбросить настройки' }).click();
+  await expect(stickyBinding).toHaveValue('N');
+  await page.keyboard.press('Escape');
+  await expect(sticky).toHaveAttribute('aria-keyshortcuts', 'N');
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(settings).toBeInViewport({ ratio: 1 });
+  await settings.click();
+  await expect(dialog.getByRole('button', { name: 'Готово' })).toBeVisible();
 });

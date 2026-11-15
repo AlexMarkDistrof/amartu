@@ -1,7 +1,25 @@
-import { Check, Copy, Download, Upload, ArrowLeft, History, Pencil } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  Upload,
+  ArrowLeft,
+  History,
+  Pencil,
+  Keyboard,
+  ImageDown,
+} from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { syncConfig } from '../lib/config';
-import { getSaveStatus, objectsMap, ydoc, undoManager } from '../lib/yjs';
+import {
+  getBoardRole,
+  getSaveStatus,
+  objectsMap,
+  ydoc,
+  undoManager,
+  boardObjects,
+  putBoardObject,
+} from '../lib/yjs';
 import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib/board-file.js';
 import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
@@ -10,6 +28,13 @@ import { ThemePicker } from './ThemePicker';
 import { RenameBoardDialog } from './RenameBoardDialog';
 import { ArchiveBoardDialog } from './ArchiveBoardDialog';
 import { BoardActions, useBoardActions } from './BoardActions';
+import {
+  boardShortcutForEvent,
+  shortcutAttributes,
+  useBoardShortcuts,
+} from '../lib/board-keyboard';
+import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
+import { BoardImageExportDialog } from './BoardImageExportDialog';
 
 export function BoardHeader({
   readOnly = false,
@@ -26,8 +51,13 @@ export function BoardHeader({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [imageExportOpen, setImageExportOpen] = useState(false);
+  const shortcuts = useBoardShortcuts();
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const exportButton = useRef<HTMLButtonElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
   const { boardId } = syncConfig;
   const canRename = syncConfig.managed && !readOnly && onTitleChanged;
@@ -35,10 +65,28 @@ export function BoardHeader({
   const dashboardUrl = `/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`;
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if (useCanvasStore.getState().editingId) return;
+      const action = boardShortcutForEvent(event);
+      const button =
+        action === 'import'
+          ? importButton.current
+          : action === 'export'
+            ? exportButton.current
+            : null;
+      if (!button) return;
+      event.preventDefault();
+      button.click();
+    }
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
 
   const exportBoard = () => {
+    if (getBoardRole() === null) return;
     try {
-      const contents = serializeBoardFile(boardId, Array.from(objectsMap.values()));
+      const contents = serializeBoardFile(boardId, boardObjects());
       const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
@@ -51,11 +99,15 @@ export function BoardHeader({
     }
   };
 
-  const importBoard = async (file?: File) => {
-    if (!file) return;
+  const importBoard = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    if (!file || readOnly) return;
     try {
       if (file.size > MAX_BOARD_FILE_BYTES) throw new Error('Максимальный размер файла — 10 МБ.');
       const objects = parseBoardFile(await file.text());
+      const role = getBoardRole();
+      if (role !== undefined && role !== 'owner' && role !== 'editor')
+        throw new Error('Для импорта нужны права редактирования доски.');
       let nextZ = Math.max(0, ...Array.from(objectsMap.values(), (object) => object.zIndex)) + 1;
       const importedIds = new Map(objects.map((object) => [object.id, generateUUID()]));
       const imported = objects
@@ -73,14 +125,14 @@ export function BoardHeader({
           };
         });
       undoManager.stopCapturing();
-      ydoc.transact(() => imported.forEach((object) => objectsMap.set(object.id, object)));
+      ydoc.transact(() => imported.forEach(putBoardObject));
       undoManager.stopCapturing();
       useCanvasStore.getState().select(imported.map((object) => object.id));
       setMessage(`Добавлено объектов — ${imported.length}. Ctrl+Z отменяет импорт.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Не удалось импортировать доску.');
     } finally {
-      if (fileInput.current) fileInput.current.value = '';
+      input.value = '';
     }
   };
 
@@ -163,14 +215,16 @@ export function BoardHeader({
           onSaved={() => window.location.replace(dashboardUrl)}
         />
       )}
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".json,application/json"
-        className="hidden"
-        aria-label="Импорт файла доски"
-        onChange={(event) => void importBoard(event.target.files?.[0])}
-      />
+      {!readOnly && (
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          aria-label="Импорт файла доски"
+          onChange={(event) => void importBoard(event.currentTarget)}
+        />
+      )}
       <button
         type="button"
         onClick={copyBoardLink}
@@ -181,26 +235,57 @@ export function BoardHeader({
         {copied ? <Check size={17} className="text-emerald-600" /> : <Copy size={17} />}
       </button>
       <button
+        ref={exportButton}
         type="button"
         onClick={exportBoard}
-        title="Экспорт доски в JSON"
-        aria-label="Экспорт доски в JSON"
+        {...shortcutAttributes('export', shortcuts)}
         className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
       >
         <Download size={17} />
       </button>
+      <button
+        type="button"
+        onClick={() => setImageExportOpen(true)}
+        aria-haspopup="dialog"
+        aria-label="Экспорт изображения"
+        title="Экспорт изображения"
+        className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+      >
+        <ImageDown size={17} aria-hidden="true" />
+      </button>
+      {imageExportOpen && (
+        <BoardImageExportDialog
+          title={title}
+          onClose={() => setImageExportOpen(false)}
+          onExported={(notice) => {
+            setImageExportOpen(false);
+            setMessage(notice);
+          }}
+        />
+      )}
       {!readOnly && (
         <button
+          ref={importButton}
           type="button"
           onClick={() => fileInput.current?.click()}
-          title="Добавить объекты из JSON"
-          aria-label="Добавить объекты из JSON"
+          {...shortcutAttributes('import', shortcuts)}
           className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
         >
           <Upload size={17} />
         </button>
       )}
       {readOnly && <span className="text-xs text-gray-500">Просмотр</span>}
+      <button
+        type="button"
+        onClick={() => setShortcutsOpen(true)}
+        aria-haspopup="dialog"
+        aria-label="Горячие клавиши"
+        title="Горячие клавиши"
+        className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+      >
+        <Keyboard size={17} aria-hidden="true" />
+      </button>
+      {shortcutsOpen && <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       <ThemePicker />
       {syncConfig.managed && (
         <button

@@ -803,6 +803,9 @@ a {
 .theme-dialog-content {
   padding: 30px;
 }
+.theme-dialog.kanban-dialog {
+  width: min(1160px, calc(100vw - 32px));
+}
 .theme-dialog header {
   display: flex;
   gap: 20px;

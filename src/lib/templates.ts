@@ -1,5 +1,8 @@
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
+import { createMindMapObject } from './mind-map-object';
+import { createMindMapNode, MIND_MAP_ROOT } from './mind-map.js';
+import { createKanban, kanbanSize } from './kanban.js';
 
 export const TEMPLATE_CATEGORIES = [
   'Задачи',
@@ -187,36 +190,21 @@ export const TEMPLATES: Template[] = [
       'Разложите большую тему на связанные вопросы и соберите идеи вокруг общего центра.',
     instructions: [
       'Назовите центральную идею.',
-      'Переименуйте ветви и подветви. Чтобы расширить карту, соедините новый блок с одной из ветвей.',
+      'Выберите узел. «+» или Tab добавят дочернюю ветвь, Enter добавит соседнюю.',
+      'Переименуйте или перенесите ветвь через панель карты.',
     ],
     create: (x, y, example = true) => {
-      const center = {
-        ...cell(x + 444, y + 100, 172, 76, 'Центральная идея', '#dbeafe'),
-        isBold: true,
-      };
-      const left = cell(x + 218, y + 76, 142, 66, example ? 'Возможности' : '', '#fef3c7');
-      const right = cell(x + 700, y + 76, 142, 66, example ? 'Ограничения' : '', '#bbf7d0');
-      const step = cell(x + 459, y + 233, 142, 66, example ? 'Следующие шаги' : '', '#fbcfe8');
-      const ideas = [
-        cell(x, y + 12, 158, 54, example ? 'Что ускорить?' : '', '#fffbeb'),
-        cell(x, y + 125, 158, 54, example ? 'Где упростить?' : '', '#fffbeb'),
-        cell(x + 903, y + 12, 158, 54, example ? 'Сроки' : '', '#dcfce7'),
-        cell(x + 903, y + 125, 158, 54, example ? 'Ресурсы' : '', '#dcfce7'),
-      ];
-      return [
-        connect(center, left),
-        connect(center, right),
-        connect(center, step),
-        connect(left, ideas[0]),
-        connect(left, ideas[1]),
-        connect(right, ideas[2]),
-        connect(right, ideas[3]),
-        center,
-        left,
-        right,
-        step,
-        ...ideas,
-      ];
+      const map = createMindMapObject(x, y, example ? 'Запуск новой функции' : 'Центральная идея');
+      if (example)
+        map.mindMapNodes!.push(
+          createMindMapNode('research', MIND_MAP_ROOT, 'Исследование', 0),
+          createMindMapNode('interviews', 'research', 'Пять интервью', 0),
+          createMindMapNode('signals', 'research', 'Критерии успеха', 1),
+          createMindMapNode('delivery', MIND_MAP_ROOT, 'Пилот', 1),
+          createMindMapNode('pilot', 'delivery', 'Тестовая группа', 0),
+          createMindMapNode('risks', 'delivery', 'План отката', 1),
+        );
+      return [map];
     },
   },
   {
@@ -226,20 +214,25 @@ export const TEMPLATES: Template[] = [
     keywords: 'kanban статусы задачи',
     description: 'Следите за работой команды и перемещайте задачи между статусами.',
     instructions: [
-      'Запишите задачи на отдельных стикерах.',
-      'Переносите карточки по мере выполнения.',
+      'Откройте Канбан двойным кликом по объекту или кнопкой над ним.',
+      'Добавляйте карточки, перетаскивайте их между колонками и задавайте лимит работы.',
     ],
-    create: (x, y, example) =>
-      columns(
-        x,
-        y,
-        [
-          ['В планах', ['Подготовить материалы', 'Согласовать сроки']],
-          ['В работе', ['Собрать обратную связь', 'Уточнить требования']],
-          ['Готово', ['Провести встречу', 'Назначить ответственных']],
-        ],
-        example,
-      ),
+    create: (x, y, example = true) => {
+      const kanban = createKanban(example);
+      return [
+        {
+          id: generateUUID(),
+          type: 'kanban',
+          text: 'Канбан-доска',
+          x,
+          y,
+          ...kanbanSize(kanban),
+          color: '#f1f5f9',
+          zIndex: 0,
+          kanban,
+        },
+      ];
+    },
   },
   {
     id: 'swot',

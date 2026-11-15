@@ -13,6 +13,7 @@ export type ToolType =
   | 'triangle'
   | 'diamond'
   | 'checkbox'
+  | 'mindmap'
   | 'frame';
 
 export type LibraryMode = 'templates' | 'tools';
@@ -22,6 +23,7 @@ interface CanvasState {
   stagePos: { x: number; y: number };
   tool: ToolType;
   selectedIds: string[];
+  mindMapBranch: { mapId: string; nodeId: string } | null;
   editingId: string | null;
   clipboard: CanvasObject | null;
   contextMenu: { x: number; y: number } | null;
@@ -38,6 +40,7 @@ interface CanvasState {
   setStagePos: (pos: { x: number; y: number }) => void;
   setTool: (tool: ToolType) => void;
   select: (ids: string[]) => void;
+  selectMindMapBranch: (mapId: string, nodeId: string) => void;
   setEditingId: (id: string | null) => void;
   setClipboard: (obj: CanvasObject | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
@@ -55,6 +58,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   stagePos: { x: 0, y: 0 },
   tool: 'select',
   selectedIds: [],
+  mindMapBranch: null,
   editingId: null,
   clipboard: null,
   contextMenu: null,
@@ -68,8 +72,23 @@ export const useCanvasStore = create<CanvasState>((set) => ({
 
   setScale: (scale) => set({ scale }),
   setStagePos: (stagePos) => set({ stagePos }),
-  setTool: (tool) => set({ tool, selectedIds: [], editingId: null, contextMenu: null }),
-  select: (selectedIds) => set({ selectedIds }),
+  setTool: (tool) =>
+    set({ tool, selectedIds: [], mindMapBranch: null, editingId: null, contextMenu: null }),
+  select: (selectedIds) =>
+    set((state) => ({
+      selectedIds,
+      mindMapBranch:
+        selectedIds.length === 1 && selectedIds[0] === state.mindMapBranch?.mapId
+          ? state.mindMapBranch
+          : null,
+    })),
+  selectMindMapBranch: (mapId, nodeId) =>
+    set({
+      selectedIds: [mapId],
+      mindMapBranch: { mapId, nodeId },
+      editingId: null,
+      contextMenu: null,
+    }),
   setEditingId: (editingId) => set({ editingId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setContextMenu: (contextMenu) => set({ contextMenu }),

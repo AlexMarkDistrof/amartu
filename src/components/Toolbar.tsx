@@ -1,8 +1,12 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useCanvasStore, ToolType } from '../stores/canvasStore';
 import { undoManager } from '../lib/yjs';
-import { ignoresBoardShortcut, toolShortcuts } from '../lib/board-keyboard';
-import { Diamond, Frame, Plus } from 'lucide-react';
+import {
+  boardShortcutForEvent,
+  shortcutAttributes,
+  useBoardShortcuts,
+} from '../lib/board-keyboard';
+import { Diamond, Frame, Network, Plus, SquareCheck } from 'lucide-react';
 
 const COLORS = [
   '#fef08a',
@@ -36,16 +40,6 @@ const PEN_COLORS = [
   '#ec4899',
 ];
 
-function toolLabels(label: string, tool: keyof typeof toolShortcuts, pressed: boolean) {
-  const key = toolShortcuts[tool];
-  return {
-    title: `${label} (${key})`,
-    'aria-label': label,
-    'aria-keyshortcuts': key,
-    'aria-pressed': pressed,
-  };
-}
-
 const PEN_WIDTHS = [
   { label: 'Тонкая', width: 2 },
   { label: 'Средняя', width: 4 },
@@ -72,6 +66,7 @@ const SHAPES = [
     ),
   },
   { id: 'diamond', label: 'Ромб', icon: <Diamond size={18} /> },
+  { id: 'checkbox', label: 'Чекбокс', icon: <SquareCheck size={18} /> },
 ] as const;
 
 const Icons = {
@@ -231,9 +226,27 @@ export function Toolbar() {
     penOpacity,
     setPenOpacity,
   } = useCanvasStore();
+  const shortcuts = useBoardShortcuts();
   const [activeFlyout, setActiveFlyout] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const shapesButton = useRef<HTMLButtonElement>(null);
+  const shapeChoices = useRef<HTMLDivElement>(null);
   const shapeActive = SHAPES.some((shape) => shape.id === tool);
+  const shapesOpen = activeFlyout === 'shapes';
+
+  const closeShapes = useCallback(() => {
+    setActiveFlyout(null);
+    shapesButton.current?.focus();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!shapesOpen) return;
+    const choices = shapeChoices.current;
+    (
+      choices?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
+      choices?.querySelector('button')
+    )?.focus();
+  }, [shapesOpen]);
 
   useEffect(() => {
     const handlePointerDownOutside = (e: PointerEvent) => {
@@ -248,27 +261,32 @@ export function Toolbar() {
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       const state = useCanvasStore.getState();
+      if (state.editingId) return;
       if (
-        state.editingId ||
-        ignoresBoardShortcut(event) ||
-        event.repeat ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.shiftKey
-      )
+        shapesOpen &&
+        event.key === 'Escape' &&
+        !event.isComposing &&
+        !event.defaultPrevented &&
+        !document.querySelector('dialog:modal')
+      ) {
+        event.preventDefault();
+        closeShapes();
         return;
-      const shortcut = (Object.keys(toolShortcuts) as (keyof typeof toolShortcuts)[]).find(
-        (id) => event.code === `Key${toolShortcuts[id]}`,
-      );
-      if (!shortcut) return;
+      }
+      const shortcut = boardShortcutForEvent(event);
+      if (!shortcut || shortcut === 'import' || shortcut === 'export') return;
       event.preventDefault();
+      if (shortcut === 'shapes') {
+        if (shapesOpen) closeShapes();
+        else setActiveFlyout('shapes');
+        return;
+      }
       setActiveFlyout(null);
       if (state.tool !== shortcut) state.setTool(shortcut);
     }
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, []);
+  }, [shapesOpen, closeShapes]);
 
   const handleToolClick = (id: ToolType, hasFlyout: boolean) => {
     setTool(id);
@@ -288,7 +306,8 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('select', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'select' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Выделение', 'select', tool === 'select')}
+          {...shortcutAttributes('select', shortcuts)}
+          aria-pressed={tool === 'select'}
         >
           {Icons.select}
         </button>
@@ -296,16 +315,21 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('sticky', true)}
           className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'sticky' || activeFlyout === 'sticky' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Стикер', 'sticky', tool === 'sticky')}
+          {...shortcutAttributes('sticky', shortcuts)}
+          aria-pressed={tool === 'sticky'}
         >
           {Icons.sticky}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
         </button>
 
         <button
-          onClick={() => handleToolClick('rect', true)}
-          className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${shapeActive || activeFlyout === 'rect' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Фигуры', 'rect', shapeActive)}
+          ref={shapesButton}
+          onClick={() => (shapesOpen ? closeShapes() : setActiveFlyout('shapes'))}
+          className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${shapeActive || shapesOpen ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
+          {...shortcutAttributes('shapes', shortcuts)}
+          aria-expanded={shapesOpen}
+          aria-controls={shapesOpen ? 'board-shapes' : undefined}
+          aria-pressed={shapeActive}
         >
           {Icons.shape}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -314,7 +338,8 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('pen', true)}
           className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'pen' || activeFlyout === 'pen' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Рисование', 'pen', tool === 'pen')}
+          {...shortcutAttributes('pen', shortcuts)}
+          aria-pressed={tool === 'pen'}
         >
           {Icons.pen}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -322,16 +347,29 @@ export function Toolbar() {
 
         <button
           onClick={() => handleToolClick('frame', false)}
-          {...toolLabels('Фрейм', 'frame', tool === 'frame')}
+          {...shortcutAttributes('frame', shortcuts)}
+          aria-pressed={tool === 'frame'}
           className={`flex h-12 w-12 items-center justify-center rounded-xl ${tool === 'frame' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
         >
           <Frame size={22} />
         </button>
 
         <button
+          type="button"
+          onClick={() => handleToolClick('mindmap', false)}
+          title="Карта идей"
+          aria-label="Карта идей"
+          aria-pressed={tool === 'mindmap'}
+          className={`flex h-12 w-12 items-center justify-center rounded-xl ${tool === 'mindmap' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
+        >
+          <Network size={22} aria-hidden="true" />
+        </button>
+
+        <button
           onClick={() => handleToolClick('text', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'text' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Текст', 'text', tool === 'text')}
+          {...shortcutAttributes('text', shortcuts)}
+          aria-pressed={tool === 'text'}
         >
           {Icons.text}
         </button>
@@ -339,7 +377,8 @@ export function Toolbar() {
         <button
           onClick={() => handleToolClick('arrow', false)}
           className={`flex items-center justify-center w-12 h-12 rounded-xl transition-all ${tool === 'arrow' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Стрелка', 'arrow', tool === 'arrow')}
+          {...shortcutAttributes('arrow', shortcuts)}
+          aria-pressed={tool === 'arrow'}
         >
           {Icons.arrow}
         </button>
@@ -374,6 +413,7 @@ export function Toolbar() {
           onClick={() => undoManager.undo()}
           className="flex items-center justify-center w-10 h-10 rounded-lg text-gray-600 hover:bg-gray-100 transition-colors"
           title="Отменить (Ctrl+Z)"
+          aria-keyshortcuts="Control+Z Meta+Z"
         >
           {Icons.undo}
         </button>
@@ -381,6 +421,7 @@ export function Toolbar() {
           onClick={() => undoManager.redo()}
           className="flex items-center justify-center w-10 h-10 rounded-lg text-gray-600 hover:bg-gray-100 transition-colors"
           title="Повторить (Ctrl+Shift+Z)"
+          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
         >
           {Icons.redo}
         </button>
@@ -471,16 +512,20 @@ export function Toolbar() {
         </div>
       )}
 
-      {activeFlyout === 'rect' && (
-        <div className="absolute left-16 top-24 ml-2 bg-white p-3 rounded-xl shadow-2xl border border-gray-200 w-60 animate-in slide-in-from-left-2 duration-200 flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
+      {shapesOpen && (
+        <section
+          id="board-shapes"
+          aria-label="Выбор фигуры"
+          className="absolute left-16 top-24 ml-2 bg-white p-3 rounded-xl shadow-2xl border border-gray-200 w-60 animate-in slide-in-from-left-2 duration-200 flex flex-col gap-3"
+        >
+          <div ref={shapeChoices} className="flex flex-col gap-1">
             {SHAPES.map((shape) => (
               <button
                 key={shape.id}
-                {...toolLabels(shape.label, shape.id, tool === shape.id)}
+                aria-pressed={tool === shape.id}
                 onClick={() => {
                   setTool(shape.id);
-                  setActiveFlyout(null);
+                  closeShapes();
                 }}
                 className="flex items-center gap-3 px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded-lg text-left"
               >
@@ -506,17 +551,17 @@ export function Toolbar() {
                 />
               ))}
             </div>
-            <div className="flex items-center gap-2 mt-2">
-              <span className="text-xs text-gray-500">Свой цвет:</span>
+            <label className="mt-2 flex items-center gap-2">
+              <span className="text-xs text-gray-500">Свой цвет фигуры</span>
               <input
                 type="color"
                 value={shapeColor}
                 onChange={(e) => setShapeColor(e.target.value)}
                 className="w-8 h-8 p-0 border-0 rounded cursor-pointer"
               />
-            </div>
+            </label>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

@@ -43,3 +43,50 @@ test('экспорт и импорт сохраняют отметку зада�
   assert.deepEqual(parseBoardFile(serializeBoardFile('demo', items)), items);
   assert.throws(() => parseBoardFile(file([{ ...items[0], checked: 'yes' }])));
 });
+
+test('экспорт включает только поля публичного формата файла', () => {
+  const saved = serializeBoardFile('demo', [{ ...object, internalMetadata: { owner: 'test' } }]);
+  assert.deepEqual(JSON.parse(saved).objects, [object]);
+});
+
+test('JSON переносит оформление связи и скругление, проверяя допустимые значения', () => {
+  const arrow = {
+    ...object,
+    id: 'link',
+    type: 'arrow',
+    points: [0, 0, 60, 80],
+    strokeWidth: 5,
+    connectorRoute: 'elbow',
+    connectorStyle: 'dashed',
+    connectorEnd: 'none',
+    connectorLabel: 'Передать задачу',
+  };
+  const rectangle = { ...object, cornerRadius: 16 };
+  assert.deepEqual(parseBoardFile(serializeBoardFile('demo', [arrow, rectangle])), [
+    arrow,
+    rectangle,
+  ]);
+  assert.throws(() => parseBoardFile(file([{ ...arrow, connectorRoute: 'unknown' }])));
+  assert.throws(() => parseBoardFile(file([{ ...arrow, connectorStyle: {} }])));
+  assert.throws(() => parseBoardFile(file([{ ...arrow, connectorEnd: 'unknown' }])));
+  assert.throws(() => parseBoardFile(file([{ ...arrow, connectorLabel: 'x'.repeat(121) }])));
+  assert.throws(() => parseBoardFile(file([{ ...rectangle, cornerRadius: 33 }])));
+});
+
+test('JSON переносит целую карту, включая свёрнутые ветви, и отбрасывает посторонние поля узлов', () => {
+  const root = {
+    id: 'root',
+    parentId: null,
+    text: 'План',
+    order: 0,
+    collapsed: true,
+    style: 'round',
+  };
+  const branch = { ...root, id: 'branch', parentId: 'root', text: 'Первый шаг' };
+  const map = { ...object, type: 'mindmap', mindMapNodes: [root, branch] };
+  const withMetadata = { ...map, mindMapNodes: [root, { ...branch, internal: 'skip' }] };
+  assert.deepEqual(JSON.parse(serializeBoardFile('demo', [withMetadata])).objects, [map]);
+  assert.throws(() =>
+    parseBoardFile(file([{ ...map, mindMapNodes: [root, { ...branch, parentId: 'branch' }] }])),
+  );
+});

@@ -1,15 +1,18 @@
 // #ENG Cache one snapshot per Yjs transaction for consistent React subscriptions.
 // #RU Один снимок на транзакцию Yjs обеспечивает согласованные подписки React.
 import { useSyncExternalStore } from 'react';
-import { objectsMap } from '../lib/yjs';
+import { boardObjects, kanbans, mindMaps, objectsMap } from '../lib/yjs';
 
-let snapshot = Array.from(objectsMap.values()).sort((a, b) => a.zIndex - b.zIndex);
+let snapshot = boardObjects().sort((a, b) => a.zIndex - b.zIndex);
 const listeners = new Set<() => void>();
 
-objectsMap.observe(() => {
-  snapshot = Array.from(objectsMap.values()).sort((a, b) => a.zIndex - b.zIndex);
+function refresh() {
+  snapshot = boardObjects().sort((a, b) => a.zIndex - b.zIndex);
   listeners.forEach((listener) => listener());
-});
+}
+objectsMap.observe(refresh);
+mindMaps.observeDeep(refresh);
+kanbans.observeDeep(refresh);
 
 function subscribe(listener: () => void) {
   listeners.add(listener);

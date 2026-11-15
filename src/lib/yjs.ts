@@ -3,19 +3,163 @@ import { WebsocketProvider } from 'y-websocket';
 import type { CanvasObject } from '../types';
 import { syncConfig } from './config';
 import { STORAGE_MESSAGE, encodeStorageMessage, readStoragePayload } from './storage-protocol.js';
+import { alignObjects, canAlign, type Alignment } from './board-align';
+import {
+  changeKanban,
+  createKanban,
+  KANBANS_KEY,
+  projectKanban,
+  writeKanbanRecord,
+  type KanbanAction,
+} from './kanban.js';
+import { projectBoardObject } from './structured-board.js';
+import {
+  changeMindMap,
+  createMindMapNode,
+  MIND_MAP_ROOT,
+  MIND_MAPS_KEY,
+  projectMindMap,
+  writeMindMapNode,
+  type MindMapAction,
+} from './mind-map.js';
 
 export const ydoc = new Y.Doc();
 export const provider = new WebsocketProvider(syncConfig.websocketUrl, syncConfig.boardId, ydoc, {
   disableBc: syncConfig.managed,
 });
 export const objectsMap = ydoc.getMap<CanvasObject>('objects');
-export const undoManager = new Y.UndoManager(objectsMap);
+export const mindMaps = ydoc.getMap<Y.Map<Y.Map<unknown>>>(MIND_MAPS_KEY);
+export const kanbans = ydoc.getMap<Y.Map<Y.Map<unknown>>>(KANBANS_KEY);
+export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans]);
+
+export function boardObjects() {
+  return Array.from(objectsMap.values(), (object) => projectBoardObject(object, ydoc));
+}
+
+export function readBoardObject(id: string) {
+  return projectBoardObject(objectsMap.get(id), ydoc);
+}
+
+export function putBoardObject(object: CanvasObject) {
+  const { mindMapNodes, kanban, ...data } = object;
+  if (data.type === 'mindmap') {
+    const map = new Y.Map<Y.Map<unknown>>();
+    for (const node of mindMapNodes ?? [
+      createMindMapNode(MIND_MAP_ROOT, null, 'Центральная идея'),
+    ]) {
+      const record = new Y.Map<unknown>();
+      writeMindMapNode(record, node);
+      map.set(node.id, record);
+    }
+    mindMaps.set(data.id, map);
+  }
+  if (data.type === 'kanban') {
+    const map = new Y.Map<Y.Map<unknown>>();
+    const value = kanban ?? createKanban();
+    updateKanbanRecords(map, 'column', [], value.columns);
+    updateKanbanRecords(map, 'card', [], value.cards);
+    kanbans.set(data.id, map);
+  }
+  objectsMap.set(data.id, data);
+}
+
+export function removeBoardObject(id: string) {
+  objectsMap.delete(id);
+  if (mindMaps.has(id)) mindMaps.delete(id);
+  if (kanbans.has(id)) kanbans.delete(id);
+}
+
+export function clearBoardObjects() {
+  objectsMap.clear();
+  mindMaps.clear();
+  kanbans.clear();
+}
+
+type KanbanRecord = Parameters<typeof writeKanbanRecord>[1];
+function updateKanbanRecords(
+  map: Y.Map<Y.Map<unknown>>,
+  kind: 'card' | 'column',
+  before: KanbanRecord[],
+  after: KanbanRecord[],
+) {
+  const previous = new Map(before.map((item) => [item.id, item]));
+  const retained = new Set(after.map((item) => item.id));
+  for (const item of before) if (!retained.has(item.id)) map.delete(`${kind}:${item.id}`);
+  for (const item of after) {
+    const key = `${kind}:${item.id}`;
+    // Newly created maps cannot be read before integration into their document.
+    const record = map.doc ? map.get(key) : undefined;
+    if (record instanceof Y.Map) writeKanbanRecord(record, item, previous.get(item.id));
+    else {
+      const next = new Y.Map<unknown>();
+      writeKanbanRecord(next, item);
+      map.set(key, next);
+    }
+  }
+}
+
+export function applyKanbanAction(id: string, action: KanbanAction) {
+  if (!canSave()) throw new Error('Для изменения Канбана нужны права редактирования.');
+  const object = objectsMap.get(id);
+  const map = kanbans.get(id);
+  if (object?.type !== 'kanban' || object.isLocked || !(map instanceof Y.Map))
+    throw new Error('Канбан недоступен для редактирования.');
+  const before = projectKanban(object, kanbans).kanban!;
+  const after = changeKanban(before, action);
+  undoManager.stopCapturing();
+  ydoc.transact(() => {
+    updateKanbanRecords(map, 'column', before.columns, after.columns);
+    updateKanbanRecords(map, 'card', before.cards, after.cards);
+  });
+  undoManager.stopCapturing();
+}
+
+export function applyMindMapAction(mapId: string, branchId: string, action: MindMapAction) {
+  const role = getBoardRole();
+  if (role !== undefined && role !== 'owner' && role !== 'editor')
+    throw new Error('Для изменения карты идей нужны права редактирования.');
+  const object = objectsMap.get(mapId);
+  const map = mindMaps.get(mapId);
+  if (object?.type !== 'mindmap' || object.isLocked || !(map instanceof Y.Map))
+    throw new Error('Карта идей недоступна для редактирования.');
+  const before = projectMindMap(object, mindMaps).mindMapNodes!;
+  const { nodes, selected } = changeMindMap(before, branchId, action);
+  const previous = new Map(before.map((node) => [node.id, node]));
+  const remaining = new Set(nodes.map((node) => node.id));
+
+  undoManager.stopCapturing();
+  ydoc.transact(() => {
+    for (const node of before) if (!remaining.has(node.id)) map.delete(node.id);
+    for (const node of nodes) {
+      const record = map.get(node.id);
+      if (record instanceof Y.Map) writeMindMapNode(record, node, previous.get(node.id));
+      else {
+        const newRecord = new Y.Map<unknown>();
+        writeMindMapNode(newRecord, node);
+        map.set(node.id, newRecord);
+      }
+    }
+  });
+  undoManager.stopCapturing();
+  return selected;
+}
 
 export function toggleCheckbox(id: string) {
   const object = objectsMap.get(id);
   if (object?.type !== 'checkbox' || object.isLocked) return;
   undoManager.stopCapturing();
   objectsMap.set(id, { ...object, checked: !object.checked });
+  undoManager.stopCapturing();
+}
+
+export function alignSelection(ids: string[], alignment: Alignment) {
+  const current = ids.map((id) => objectsMap.get(id)).filter(canAlign);
+  const updates = alignObjects(current, alignment).filter(
+    (object, index) => object.x !== current[index].x || object.y !== current[index].y,
+  );
+  if (!updates.length) return;
+  undoManager.stopCapturing();
+  ydoc.transact(() => updates.forEach((object) => objectsMap.set(object.id, object)));
   undoManager.stopCapturing();
 }
 

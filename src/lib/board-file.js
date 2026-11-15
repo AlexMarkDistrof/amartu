@@ -1,6 +1,10 @@
 // #ENG Validate the entire file before inserting any objects into the shared document.
 // #RU Проверяем файл целиком перед добавлением объектов в общий документ.
+import { validateMindMap } from './mind-map.js';
+import { validateKanban } from './kanban.js';
+
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_CONNECTOR_LABEL_LENGTH = 120;
 const types = new Set([
   'sticky',
   'shape',
@@ -13,6 +17,8 @@ const types = new Set([
   'arrow',
   'pen',
   'frame',
+  'mindmap',
+  'kanban',
 ]);
 const numberFields = [
   'x',
@@ -24,6 +30,7 @@ const numberFields = [
   'strokeWidth',
   'opacity',
   'fontSize',
+  'cornerRadius',
 ];
 const stringFields = [
   'startObjectId',
@@ -38,6 +45,11 @@ const stringFields = [
   'align',
 ];
 const booleanFields = ['isBold', 'isTransparent', 'isLocked', 'checked'];
+const connectorOptions = {
+  connectorRoute: ['straight', 'elbow'],
+  connectorStyle: ['solid', 'dashed'],
+  connectorEnd: ['arrow', 'none'],
+};
 
 export function validateBoardObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -65,6 +77,8 @@ export function validateBoardObject(value) {
     throw new Error('Толщина должна быть положительной.');
   if (value.fontSize !== undefined && value.fontSize <= 0)
     throw new Error('Размер шрифта должен быть положительным.');
+  if (value.cornerRadius !== undefined && (value.cornerRadius < 0 || value.cornerRadius > 32))
+    throw new Error('Скругление должно быть от 0 до 32.');
   for (const field of stringFields) {
     if (value[field] === undefined) continue;
     const limit = field === 'text' ? 100_000 : 256;
@@ -74,6 +88,25 @@ export function validateBoardObject(value) {
   }
   if (value.align !== undefined && !['left', 'center', 'right'].includes(value.align))
     throw new Error('Некорректное выравнивание.');
+  if (value.type === 'arrow') {
+    for (const [field, options] of Object.entries(connectorOptions)) {
+      if (value[field] === undefined) continue;
+      if (!options.includes(value[field])) throw new Error(`Некорректное поле ${field}.`);
+      result[field] = value[field];
+    }
+    if (value.connectorLabel !== undefined) {
+      const label = value.connectorLabel;
+      if (
+        typeof label !== 'string' ||
+        label.length > MAX_CONNECTOR_LABEL_LENGTH ||
+        /[\r\n]/.test(label)
+      )
+        throw new Error('Некорректная подпись связи.');
+      result.connectorLabel = label;
+    }
+  }
+  if (value.type === 'mindmap') result.mindMapNodes = validateMindMap(value.mindMapNodes);
+  if (value.type === 'kanban') result.kanban = validateKanban(value.kanban);
   for (const field of booleanFields) {
     if (value[field] === undefined) continue;
     if (typeof value[field] !== 'boolean') throw new Error(`Некорректное поле ${field}.`);
@@ -105,27 +138,34 @@ export function validateBoardObject(value) {
   return result;
 }
 
-export function parseBoardFile(text) {
+function checkFileSize(text) {
   if (new TextEncoder().encode(text).length > MAX_BOARD_FILE_BYTES)
     throw new Error('Максимальный размер файла — 10 МБ.');
-  const data = JSON.parse(text);
-  if (
-    !data ||
-    data.format !== 'amartu' ||
-    data.version !== 1 ||
-    !Array.isArray(data.objects) ||
-    data.objects.length > 10_000
-  ) {
+}
+
+function validateBoardObjects(values) {
+  if (!Array.isArray(values) || values.length > 10_000)
     throw new Error('Ожидается файл Amartu версии 1, до 10 000 объектов.');
-  }
-  const objects = data.objects.map(validateBoardObject);
+  const objects = values.map(validateBoardObject);
   if (new Set(objects.map((object) => object.id)).size !== objects.length)
     throw new Error('В файле повторяются ID объектов.');
   return objects;
 }
 
+export function parseBoardFile(text) {
+  checkFileSize(text);
+  const data = JSON.parse(text);
+  if (!data || data.format !== 'amartu' || data.version !== 1)
+    throw new Error('Ожидается файл Amartu версии 1, до 10 000 объектов.');
+  return validateBoardObjects(data.objects);
+}
+
 export function serializeBoardFile(boardId, objects) {
-  const text = JSON.stringify({ format: 'amartu', version: 1, boardId, objects }, null, 2);
-  parseBoardFile(text);
+  const text = JSON.stringify(
+    { format: 'amartu', version: 1, boardId, objects: validateBoardObjects(objects) },
+    null,
+    2,
+  );
+  checkFileSize(text);
   return text;
 }

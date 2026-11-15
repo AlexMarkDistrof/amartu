@@ -20,13 +20,24 @@ import {
   X,
   Square,
   Check,
+  SlidersHorizontal,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
 } from 'lucide-react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { objectsMap, awareness, toggleCheckbox, undoManager } from '../lib/yjs';
+import { alignSelection, objectsMap, awareness, toggleCheckbox, undoManager } from '../lib/yjs';
 import { generateUUID } from '../utils/uuid';
 import { syncConfig } from '../lib/config';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import type { CanvasObject } from '../types';
+import { connectorGeometry } from '../lib/connectors.js';
+import { ConnectorFormatting } from './ConnectorFormatting';
+import { objectTextColor } from '../lib/board-appearance';
+import { alignmentActions, canAlign, objectBounds, selectionBounds } from '../lib/board-align';
 
 const COLORS = [
   '#fef08a',
@@ -53,8 +64,22 @@ const COLORS = [
   '#10b981',
   '#3b82f6',
   '#6366f1',
+  '#ddd6fe',
+  '#bae6fd',
+  '#fed7e2',
+  '#bbf7ea',
 ];
 
+const corners = [0, 4, 8, 16, 24, 32];
+const objectSizes = [120, 150, 220, 320];
+const alignmentIcons = {
+  left: AlignHorizontalJustifyStart,
+  'center-x': AlignHorizontalJustifyCenter,
+  right: AlignHorizontalJustifyEnd,
+  top: AlignVerticalJustifyStart,
+  'center-y': AlignVerticalJustifyCenter,
+  bottom: AlignVerticalJustifyEnd,
+};
 const FONT_SIZES = [12, 14, 16, 18, 24, 32, 48, 64];
 const FONT_FAMILIES = ['Inter', 'Arial', 'Times New Roman', 'Courier New', 'Georgia'];
 const EMOJIS = ['👍', '❤️', '🔥', '👏', '😊', '💡', '✅', '🚀', '👀', '🎉', '😮', '🤔'];
@@ -64,6 +89,7 @@ type PopoverType =
   | 'fontSize'
   | 'textColor'
   | 'fillColor'
+  | 'appearance'
   | 'tags'
   | 'emoji'
   | 'comment'
@@ -73,7 +99,7 @@ type PopoverType =
 
 export function SelectionMenu() {
   const objects = useCanvasObjects();
-  const { selectedIds, select, scale, stagePos } = useCanvasStore();
+  const { selectedIds, select, scale, stagePos, contextMenu, setEditingId } = useCanvasStore();
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
   const [tagInput, setTagInput] = useState('');
   const [commentInput, setCommentInput] = useState('');
@@ -103,16 +129,59 @@ export function SelectionMenu() {
     return () => awareness.off('change', updateUsers);
   }, []);
 
+  if (selectedIds.length > 1 && !contextMenu) {
+    const ids = new Set(selectedIds);
+    const selected = objects.filter((object) => ids.has(object.id) && canAlign(object));
+    if (selected.length < 2) return null;
+    const bounds = selectionBounds(selected.map(objectBounds));
+    const centerX = stagePos.x + ((bounds.left + bounds.right) / 2) * scale;
+    return (
+      <div
+        role="group"
+        aria-label="Выравнивание объектов"
+        className="absolute z-50 flex -translate-x-1/2 gap-1 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg"
+        style={{
+          left: Math.max(120, Math.min(window.innerWidth - 120, centerX)),
+          top: Math.max(
+            82,
+            Math.min(window.innerHeight - 54, stagePos.y + bounds.top * scale - 52),
+          ),
+        }}
+      >
+        {alignmentActions.map(([action, label]) => {
+          const Icon = alignmentIcons[action];
+          return (
+            <button
+              type="button"
+              key={action}
+              title={label}
+              aria-label={label}
+              onClick={() => alignSelection(selectedIds, action)}
+              className="flex h-9 w-8 items-center justify-center rounded-lg text-gray-700 hover:bg-gray-100"
+            >
+              <Icon size={17} aria-hidden="true" />
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   if (selectedIds.length !== 1) return null;
 
   const obj = objects.find((object) => object.id === selectedIds[0]);
-  if (!obj || obj.type === 'pen' || obj.type === 'arrow') return null;
+  if (!obj || obj.type === 'pen' || obj.type === 'mindmap') return null;
 
-  const handleUpdate = (updates: Partial<CanvasObject>) => {
+  const handleUpdate = (updates: Partial<CanvasObject>, separateUndo = false) => {
     const current = objectsMap.get(obj.id);
     if (!current) return;
     if (current.isLocked && updates.isLocked !== false) return;
+    if (separateUndo) {
+      const keys = Object.keys(updates) as (keyof CanvasObject)[];
+      if (keys.every((key) => updates[key] === current[key])) return;
+      undoManager.stopCapturing();
+    }
     objectsMap.set(obj.id, { ...current, ...updates });
+    if (separateUndo) undoManager.stopCapturing();
   };
   const handleDelete = () => {
     selectedIds.forEach((id) => {
@@ -161,8 +230,9 @@ export function SelectionMenu() {
     setCommentInput('');
   };
 
-  const screenX = stagePos.x + obj.x * scale;
-  const screenY = stagePos.y + obj.y * scale;
+  const connectorAnchor = obj.type === 'arrow' ? connectorGeometry(obj, objectsMap).label : null;
+  const screenX = stagePos.x + (obj.x + (connectorAnchor?.x ?? 0)) * scale;
+  const screenY = stagePos.y + (obj.y + (connectorAnchor?.y ?? 0)) * scale;
   const objWidth = obj.width * scale;
 
   const menuStyle: React.CSSProperties = {
@@ -175,14 +245,45 @@ export function SelectionMenu() {
     transform: 'translateX(-50%)',
   };
 
+  if (obj.type === 'kanban') {
+    return (
+      <button
+        type="button"
+        className="z-50 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 shadow-lg hover:bg-gray-100"
+        style={menuStyle}
+        disabled={obj.isLocked}
+        onClick={() => setEditingId(obj.id)}
+      >
+        Открыть Канбан
+      </button>
+    );
+  }
+
+  if (connectorAnchor) {
+    return (
+      <ConnectorFormatting
+        key={obj.id}
+        object={obj}
+        style={{
+          ...menuStyle,
+          top: Math.max(82, Math.min(window.innerHeight - 310, screenY - 65)),
+          left: Math.max(154, Math.min(window.innerWidth - 154, screenX)),
+        }}
+        onChange={(updates) => handleUpdate(updates, true)}
+      />
+    );
+  }
+
   // #ENG Shapes and sticky notes share the text-formatting controls.
   // #RU Фигуры и стикеры используют общие настройки форматирования текста.
   const isShape = ['rect', 'circle', 'triangle', 'diamond', 'shape'].includes(obj.type);
   const hasText = ['text', 'sticky', 'checkbox'].includes(obj.type) || isShape;
+  const canRound = ['sticky', 'rect', 'shape'].includes(obj.type);
+  const radius = obj.cornerRadius ?? (obj.type === 'sticky' ? 4 : 8);
 
   const currentFontSize = obj.fontSize || (obj.type === 'text' ? 24 : 16);
   const currentFontFamily = obj.fontFamily || 'Inter';
-  const currentTextColor = obj.textColor || '#000000';
+  const currentTextColor = objectTextColor(obj);
   const isAutoSize = !obj.fontSize;
 
   const checkerboardStyle = {
@@ -402,6 +503,7 @@ export function SelectionMenu() {
                 <div className="relative w-7 h-7 rounded border border-gray-300 overflow-hidden cursor-pointer flex-shrink-0">
                   <input
                     type="color"
+                    aria-label="Свой цвет фона"
                     value={obj.color === 'transparent' ? '#ffffff' : obj.color}
                     onChange={(e) => {
                       handleUpdate({ color: e.target.value, isTransparent: false });
@@ -411,6 +513,70 @@ export function SelectionMenu() {
                   />
                 </div>
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {(obj.type === 'sticky' || isShape) && (
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Форма и размер"
+            aria-expanded={activePopover === 'appearance'}
+            disabled={obj.isLocked}
+            onClick={() => setActivePopover(activePopover === 'appearance' ? null : 'appearance')}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-gray-700 hover:bg-gray-100"
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+          </button>
+          {activePopover === 'appearance' && !obj.isLocked && (
+            <div className="absolute left-1/2 top-full mt-2 w-44 -translate-x-1/2 space-y-2 rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-700 shadow-xl">
+              <label className="grid gap-1">
+                Ширина объекта
+                <select
+                  aria-label="Ширина объекта"
+                  className="field w-full"
+                  value={obj.width}
+                  onChange={(event) => {
+                    const width = Number(event.target.value);
+                    const ratio = obj.width > 0 ? obj.height / obj.width : 1;
+                    handleUpdate(
+                      { width, height: Math.max(20, Math.min(10_000_000, width * ratio)) },
+                      true,
+                    );
+                  }}
+                >
+                  {!objectSizes.includes(obj.width) && (
+                    <option value={obj.width}>{Math.round(obj.width)} px</option>
+                  )}
+                  {objectSizes.map((size) => (
+                    <option key={size} value={size}>
+                      {size} px
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {canRound && (
+                <label className="grid gap-1">
+                  Скругление
+                  <select
+                    aria-label="Скругление"
+                    className="field w-full"
+                    value={radius}
+                    onChange={(event) =>
+                      handleUpdate({ cornerRadius: Number(event.target.value) }, true)
+                    }
+                  >
+                    {!corners.includes(radius) && <option value={radius}>{radius} px</option>}
+                    {corners.map((corner) => (
+                      <option key={corner} value={corner}>
+                        {corner} px
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
           )}
         </div>

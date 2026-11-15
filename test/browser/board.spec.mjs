@@ -512,7 +512,7 @@ test('preview templates, insert real objects and choose a tool from its example'
   await register(page, app, `library-${suffix}@example.test`, 'Автор');
   await createBoard(page, suffix, 'Доска с шаблонами');
   const trigger = page.getByRole('button', { name: 'Шаблоны', exact: true });
-  const modal = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  const modal = page.getByRole('dialog', { name: /Библиотека (шаблонов|инструментов)/ });
   await trigger.click();
   const retro = modal.getByRole('button', { name: 'Ретроспектива', exact: true });
   await expect(retro.locator('canvas')).toBeVisible();
@@ -548,6 +548,140 @@ test('preview templates, insert real objects and choose a tool from its example'
   await expect(modal).toHaveCount(0);
   await page.mouse.click(260, 300);
   expect(await exportObjects(page)).toEqual([expect.objectContaining({ type: 'triangle' })]);
+});
+
+test('search the catalog and insert every illustrated template as editable objects', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `catalog-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Каталог шаблонов');
+  const trigger = page.getByRole('button', { name: 'Шаблоны', exact: true });
+  const modal = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  await trigger.click();
+  const search = modal.getByRole('searchbox', { name: 'Поиск по библиотеке' });
+  await search.fill('mind map');
+  await expect(modal.getByRole('button', { name: 'Карта идей', exact: true })).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Канбан-доска', exact: true })).toHaveCount(0);
+  await search.fill('несуществующий шаблон');
+  await expect(modal.getByRole('status')).toHaveText('По этому запросу ничего не найдено.');
+  await search.clear();
+  await modal.getByRole('button', { name: 'Задачи', exact: true }).click();
+  await expect(modal.getByRole('button', { name: 'Чек-лист', exact: true })).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Карта идей', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  const templates = [
+    ['Карта идей', 'Центральная идея'],
+    ['Канбан-доска', 'В работе'],
+    ['SWOT-анализ', 'Возможности'],
+    ['Ретроспектива', 'Что получилось'],
+    ['Карта пути клиента', 'Первый результат'],
+    ['Цели и результаты', 'Цель периода'],
+    ['План занятия', 'Практика'],
+    ['Чек-лист', 'Сообщить команде'],
+    ['План на неделю', 'Понедельник'],
+    ['План действий', 'Ответственный'],
+    ['План проекта', 'Риски'],
+    ['Матрица Эйзенхауэра', 'Сделать · срочно и важно'],
+    ['Диаграмма Ганта', 'Неделя 1'],
+    ['Дорожная карта', 'Сейчас'],
+    ['Блок-схема процесса', 'Готово?'],
+    ['Повестка встречи', 'Решения'],
+    ['Мозговой штурм', 'Как мы можем решить задачу?'],
+    ['Планирование спринта', 'Цель спринта'],
+  ];
+  for (const [name, label] of templates) {
+    await test.step(name, async () => {
+      await trigger.click();
+      await modal.getByRole('button', { name, exact: true }).click();
+      await modal.getByRole('button', { name: 'Добавить на доску' }).click();
+      const objects = await exportObjects(page);
+      expect(objects.some((object) => object.text === label)).toBe(true);
+      const ids = new Set(objects.map((object) => object.id));
+      for (const object of objects.filter((object) => object.type === 'arrow')) {
+        expect(ids.has(object.startObjectId)).toBe(true);
+        expect(ids.has(object.endObjectId)).toBe(true);
+      }
+      await page.getByTitle('Отменить (Ctrl+Z)').click();
+      expect(await exportObjects(page)).toEqual([]);
+    });
+  }
+});
+
+test('edit and check a blank checklist and persist pinned tools', async ({ page, app }) => {
+  const suffix = randomUUID();
+  await register(page, app, `checklist-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Проверка каталога');
+  await page.getByRole('button', { name: 'Шаблоны', exact: true }).click();
+  const templates = page.getByRole('dialog', { name: 'Библиотека шаблонов' });
+  await templates.getByRole('button', { name: 'Чек-лист', exact: true }).click();
+  await templates.getByRole('radio', { name: 'Пустой' }).check();
+  await templates.getByRole('button', { name: 'Добавить на доску' }).click();
+  const tasks = (await exportObjects(page)).filter((object) => object.type === 'checkbox');
+  expect(tasks).toHaveLength(4);
+  expect(tasks.every((task) => task.text === '' && task.checked === false)).toBe(true);
+  const [first] = tasks;
+  await editText(page, first.x + 60, first.y + 21, 'Проверить материалы');
+  await page.mouse.click(first.x + 20, first.y + 21);
+  expect((await exportObjects(page)).find((object) => object.id === first.id)).toMatchObject({
+    text: 'Проверить материалы',
+    checked: true,
+  });
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect((await exportObjects(page)).find((object) => object.id === first.id).checked).toBe(false);
+  await page.getByTitle('Повторить (Ctrl+Shift+Z)').click();
+
+  const openTools = page.getByRole('button', { name: 'Библиотека инструментов', exact: true });
+  const tools = page.getByRole('dialog', { name: 'Библиотека инструментов' });
+  await openTools.click();
+  await tools
+    .getByRole('group', { name: 'Категории' })
+    .getByRole('button', { name: 'Рисование', exact: true })
+    .click();
+  await tools.getByRole('button', { name: 'Маркер', exact: true }).click();
+  await tools.getByRole('button', { name: 'Закрепить' }).click();
+  await expect(tools.getByRole('button', { name: 'Закрепить' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await tools.getByRole('button', { name: 'Выбрать инструмент' }).click();
+  await page.mouse.move(880, 325);
+  await page.mouse.down();
+  await page.mouse.move(980, 365, { steps: 6 });
+  await page.mouse.up();
+  expect(await exportObjects(page)).toContainEqual(
+    expect.objectContaining({ type: 'pen', strokeWidth: 18, opacity: 0.38 }),
+  );
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  expect((await exportObjects(page)).find((object) => object.id === first.id).checked).toBe(true);
+  await openTools.click();
+  await tools.getByRole('button', { name: 'Закреплённые', exact: true }).click();
+  await expect(tools.getByRole('button', { name: 'Маркер', exact: true })).toBeVisible();
+  await expect(tools.getByRole('button', { name: 'Ромб', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.press('KeyD');
+  await page.mouse.move(920, 470);
+  await page.mouse.down();
+  await page.mouse.move(1060, 550, { steps: 6 });
+  await page.mouse.up();
+  expect(await exportObjects(page)).toContainEqual(
+    expect.objectContaining({ type: 'diamond', width: 140, height: 80 }),
+  );
+
+  const original = await exportObjects(page);
+  await page.getByRole('button', { name: 'Шаблоны', exact: true }).click();
+  await templates.getByRole('searchbox').fill('gantt');
+  await templates.getByRole('button', { name: 'Диаграмма Ганта', exact: true }).click();
+  await templates.getByRole('button', { name: 'Добавить на доску' }).click();
+  const chart = (await exportObjects(page)).find((object) => object.text === 'Диаграмма Ганта');
+  expect(chart.x).toBeGreaterThan(Math.max(...original.map((object) => object.x + object.width)));
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  expect(await exportObjects(page)).toEqual(original);
 });
 
 test('align selected objects from the canvas menu and undo in one step', async ({ page, app }) => {

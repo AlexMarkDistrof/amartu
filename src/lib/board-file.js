@@ -8,6 +8,8 @@ const types = new Set([
   'rect',
   'circle',
   'triangle',
+  'diamond',
+  'checkbox',
   'arrow',
   'pen',
   'frame',
@@ -35,7 +37,7 @@ const stringFields = [
   'fontFamily',
   'align',
 ];
-const booleanFields = ['isBold', 'isTransparent', 'isLocked'];
+const booleanFields = ['isBold', 'isTransparent', 'isLocked', 'checked'];
 
 export function validateBoardObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value))

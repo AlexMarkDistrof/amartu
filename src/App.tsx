@@ -29,7 +29,7 @@ function App({
   role?: string;
   onTitleChanged?: (title: string) => void;
 }) {
-  const { contextMenu, setContextMenu, isTemplatesOpen, setTemplatesOpen } = useCanvasStore();
+  const { contextMenu, setContextMenu, libraryMode, setLibraryMode } = useCanvasStore();
 
   useEffect(() => {
     const user = getLocalUser();
@@ -37,10 +37,7 @@ function App({
   }, []);
 
   return (
-    <div
-      className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none"
-      onContextMenu={(e) => e.preventDefault()}
-    >
+    <div className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none">
       <BoardHeader
         readOnly={readOnly}
         title={title}
@@ -66,11 +63,13 @@ function App({
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={() => setContextMenu(null)}
-          onOpenTemplates={() => setTemplatesOpen(true)}
+          onOpenTemplates={() => setLibraryMode('templates')}
         />
       )}
 
-      {!readOnly && isTemplatesOpen && <TemplatesModal onClose={() => setTemplatesOpen(false)} />}
+      {!readOnly && libraryMode && (
+        <TemplatesModal initialMode={libraryMode} onClose={() => setLibraryMode(null)} />
+      )}
 
       <Canvas readOnly={readOnly} />
     </div>

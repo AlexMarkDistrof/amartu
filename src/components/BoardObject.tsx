@@ -111,9 +111,22 @@ export function BoardObject({
           strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
         />
       )}
-      {obj.type === 'triangle' && (
+      {(obj.type === 'triangle' || obj.type === 'diamond') && (
         <Line
-          points={[obj.width / 2, 0, obj.width, obj.height, 0, obj.height]}
+          points={
+            obj.type === 'triangle'
+              ? [obj.width / 2, 0, obj.width, obj.height, 0, obj.height]
+              : [
+                  obj.width / 2,
+                  0,
+                  obj.width,
+                  obj.height / 2,
+                  obj.width / 2,
+                  obj.height,
+                  0,
+                  obj.height / 2,
+                ]
+          }
           closed
           fill={obj.isTransparent ? 'transparent' : obj.color}
           stroke={
@@ -123,18 +136,68 @@ export function BoardObject({
         />
       )}
 
+      {obj.type === 'checkbox' && (
+        <>
+          <Rect
+            width={obj.width}
+            height={obj.height}
+            cornerRadius={6}
+            fill="#ffffff"
+            stroke={isSelected ? accent : '#d5dce5'}
+            strokeWidth={1}
+          />
+          <Group
+            x={Math.min(12, obj.width / 5)}
+            y={obj.height / 2}
+            scaleX={Math.min(1, obj.height / 32, obj.width / 56)}
+            scaleY={Math.min(1, obj.height / 32, obj.width / 56)}
+          >
+            <Rect name="checkbox-hit" x={-4} y={-14} width={28} height={28} fill="transparent" />
+            <Rect
+              y={-9}
+              width={18}
+              height={18}
+              cornerRadius={4}
+              fill={obj.checked ? obj.color : '#f8fafc'}
+              stroke={obj.checked ? obj.color : '#8190a4'}
+              listening={false}
+            />
+            {obj.checked && (
+              <Line
+                points={[4, 0, 8, 4, 14, -4]}
+                stroke="#ffffff"
+                strokeWidth={2}
+                lineCap="round"
+                lineJoin="round"
+                listening={false}
+              />
+            )}
+          </Group>
+        </>
+      )}
+
       {obj.type !== 'frame' && (obj.text || obj.type === 'text') && !editing && (
         <Text
           text={obj.text ?? ''}
-          width={obj.width}
+          x={obj.type === 'checkbox' ? Math.min(37, obj.width * 0.68) : 0}
+          width={obj.type === 'checkbox' ? obj.width - Math.min(37, obj.width * 0.68) : obj.width}
           height={obj.height}
-          padding={obj.type === 'text' ? 0 : 12}
-          align={obj.align || (obj.type === 'text' ? 'left' : 'center')}
+          padding={obj.type === 'text' || obj.type === 'checkbox' ? 0 : 12}
+          align={obj.align || (obj.type === 'text' || obj.type === 'checkbox' ? 'left' : 'center')}
           verticalAlign={obj.type === 'text' ? 'top' : 'middle'}
           fontSize={obj.fontSize || (obj.type === 'text' ? 24 : 16)}
           fontFamily={obj.fontFamily || 'Inter, sans-serif'}
           fontStyle={obj.isBold ? 'bold' : 'normal'}
-          fill={obj.textColor || (obj.type === 'text' ? '#1f2937' : '#000000')}
+          fill={
+            obj.textColor ||
+            (obj.type === 'checkbox'
+              ? obj.checked
+                ? '#475569'
+                : '#1f2937'
+              : obj.type === 'text'
+                ? '#1f2937'
+                : '#000000')
+          }
           wrap="word"
         />
       )}

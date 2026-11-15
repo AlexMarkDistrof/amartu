@@ -11,6 +11,14 @@ export const provider = new WebsocketProvider(syncConfig.websocketUrl, syncConfi
 export const objectsMap = ydoc.getMap<CanvasObject>('objects');
 export const undoManager = new Y.UndoManager(objectsMap);
 
+export function toggleCheckbox(id: string) {
+  const object = objectsMap.get(id);
+  if (object?.type !== 'checkbox' || object.isLocked) return;
+  undoManager.stopCapturing();
+  objectsMap.set(id, { ...object, checked: !object.checked });
+  undoManager.stopCapturing();
+}
+
 // #ENG Presence is ephemeral and is kept outside the persisted board document.
 // #RU Присутствие участников временное и хранится отдельно от сохраняемого документа доски.
 export const awareness = provider.awareness;

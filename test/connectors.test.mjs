@@ -29,3 +29,9 @@ test('старые непривязанные стрелки сохраняют 
     [0, 0, 50, 60],
   );
 });
+
+test('стрелка подходит к наклонной стороне ромба', () => {
+  const decision = { id: 'decision', x: 0, y: 0, width: 100, height: 100, type: 'diamond' };
+  const arrow = { x: 0, y: 0, points: [50, 50, 150, 150], startObjectId: decision.id };
+  assert.deepEqual(connectorPoints(arrow, new Map([[decision.id, decision]])), [75, 75, 150, 150]);
+});

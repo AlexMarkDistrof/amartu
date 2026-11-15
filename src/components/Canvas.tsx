@@ -7,11 +7,11 @@ import type { Layer as LayerNode } from 'konva/lib/Layer';
 import type { KonvaEventObject, Node } from 'konva/lib/Node';
 import type { Stage as StageNode } from 'konva/lib/Stage';
 import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
-import { Stage, Layer, Rect, Shape, Transformer, Arrow, Line } from 'react-konva';
+import { Stage, Layer, Group, Rect, Shape, Transformer, Arrow, Line } from 'react-konva';
 import { useCanvasStore } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
-import { objectsMap, undoManager, awareness, ydoc } from '../lib/yjs';
+import { objectsMap, undoManager, awareness, toggleCheckbox, ydoc } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import {
   useCanvasPointers,
@@ -29,12 +29,13 @@ const CURSOR_SYNC_INTERVAL = 50;
 const DRAG_THRESHOLD = 5;
 
 type DragGesture = MoveSelection & { anchorId: string; delta: Point };
-type ShapeTool = 'rect' | 'circle' | 'triangle' | 'frame';
+const shapeTools = ['rect', 'circle', 'triangle', 'diamond', 'frame'] as const;
+type ShapeTool = (typeof shapeTools)[number];
 type Gesture =
   | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean }
   | { kind: 'select' }
   | { kind: 'move'; id: string; drag: DragGesture | null }
-  | { kind: 'note'; tool: 'sticky' | 'text'; moved: boolean }
+  | { kind: 'note'; tool: 'sticky' | 'text' | 'checkbox'; moved: boolean }
   | { kind: 'pen'; points: number[] }
   | { kind: 'arrow'; startId?: string }
   | { kind: 'shape'; tool: ShapeTool };
@@ -206,6 +207,22 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         select([]);
       }
 
+      if (
+        e.key === ' ' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.target === document.body &&
+        selectedIds.length === 1
+      ) {
+        const object = objectsMap.get(selectedIds[0]);
+        if (object?.type === 'checkbox' && !object.isLocked) {
+          e.preventDefault();
+          if (!e.repeat) toggleCheckbox(object.id);
+        }
+      }
+
       if (e.ctrlKey || e.metaKey) {
         if (e.key.toLowerCase() === 'z') {
           e.preventDefault();
@@ -295,9 +312,10 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       } else if (tool === 'arrow') {
         gesture = { kind: 'arrow', startId: bindingAt(screenStart) };
       } else if (!target || object?.type === 'frame') {
-        if (tool === 'sticky' || tool === 'text') gesture = { kind: 'note', tool, moved: false };
-        if (tool === 'rect' || tool === 'circle' || tool === 'triangle' || tool === 'frame')
-          gesture = { kind: 'shape', tool };
+        if (tool === 'sticky' || tool === 'text' || tool === 'checkbox')
+          gesture = { kind: 'note', tool, moved: false };
+        const shape = shapeTools.find((type) => type === tool);
+        if (shape) gesture = { kind: 'shape', tool: shape };
       }
     }
 
@@ -392,6 +410,18 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   function tapObject(id: string, event: CanvasPointer, screen: Point) {
     const object = objectsMap.get(id);
     if (!object) return;
+    const target = stageRef.current?.getIntersection(screen);
+    if (
+      object.type === 'checkbox' &&
+      !object.isLocked &&
+      !event.shiftKey &&
+      target?.hasName('checkbox-hit') &&
+      targetObject(target)?.id === id
+    ) {
+      previousTap.current = null;
+      toggleCheckbox(id);
+      return;
+    }
     const previous = previousTap.current;
     if (
       !event.shiftKey &&
@@ -487,10 +517,14 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         shape = {
           ...start,
           type: gesture.tool,
-          width: gesture.tool === 'sticky' ? 150 : 200,
-          height: gesture.tool === 'sticky' ? 150 : 50,
-          text: gesture.tool === 'sticky' ? 'Заметка' : 'Текст',
-          color: gesture.tool === 'sticky' ? state.stickyColor : 'transparent',
+          ...(gesture.tool === 'checkbox'
+            ? { width: 224, height: 42, text: 'Задача', color: '#3d638e', checked: false }
+            : {
+                width: gesture.tool === 'sticky' ? 150 : 200,
+                height: gesture.tool === 'sticky' ? 150 : 50,
+                text: gesture.tool === 'sticky' ? 'Заметка' : 'Текст',
+                color: gesture.tool === 'sticky' ? state.stickyColor : 'transparent',
+              }),
         };
         break;
       case 'shape': {
@@ -678,18 +712,23 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           ))}
 
           {drawingShape && (
-            <Rect
-              listening={false}
-              x={Math.min(drawingShape.x, drawingShape.x + drawingShape.w)}
-              y={Math.min(drawingShape.y, drawingShape.y + drawingShape.h)}
-              width={Math.abs(drawingShape.w)}
-              height={Math.abs(drawingShape.h)}
-              fill={shapeColor}
-              opacity={0.5}
-              stroke={theme.canvasAccent}
-              strokeWidth={1 / scale}
-              cornerRadius={drawingShape.type === 'circle' ? 999 : 8}
-            />
+            <Group listening={false} opacity={0.5}>
+              <BoardObject
+                object={{
+                  id: 'drawing-shape',
+                  type: drawingShape.type,
+                  x: Math.min(drawingShape.x, drawingShape.x + drawingShape.w),
+                  y: Math.min(drawingShape.y, drawingShape.y + drawingShape.h),
+                  width: Math.abs(drawingShape.w),
+                  height: Math.abs(drawingShape.h),
+                  zIndex: 0,
+                  color: drawingShape.type === 'frame' ? '#ffffff' : shapeColor,
+                }}
+                objects={objectsMap}
+                accent={theme.canvasAccent}
+                scale={scale}
+              />
+            </Group>
           )}
 
           {selectionRect && (

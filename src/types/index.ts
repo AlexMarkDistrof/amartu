@@ -1,6 +1,17 @@
 export interface CanvasObject {
   id: string;
-  type: 'sticky' | 'shape' | 'text' | 'arrow' | 'pen' | 'rect' | 'circle' | 'triangle' | 'frame';
+  type:
+    | 'sticky'
+    | 'shape'
+    | 'text'
+    | 'arrow'
+    | 'pen'
+    | 'rect'
+    | 'circle'
+    | 'triangle'
+    | 'diamond'
+    | 'checkbox'
+    | 'frame';
   x: number;
   y: number;
   width: number;
@@ -20,6 +31,7 @@ export interface CanvasObject {
   opacity?: number;
   fontSize?: number;
   isLocked?: boolean;
+  checked?: boolean;
   fontFamily?: string;
   tags?: string[];
   comments?: string[];

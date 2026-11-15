@@ -6,7 +6,7 @@ export function canAlign(object: CanvasObject | undefined): object is CanvasObje
   return Boolean(object && !object.isLocked && !['arrow', 'pen', 'frame'].includes(object.type));
 }
 
-function bounds(object: CanvasObject) {
+export function objectBounds(object: CanvasObject) {
   const angle = ((object.rotation || 0) * Math.PI) / 180;
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -21,7 +21,7 @@ function bounds(object: CanvasObject) {
 }
 
 export function alignObjects(objects: CanvasObject[], alignment: Alignment): CanvasObject[] {
-  const boxes = objects.map(bounds);
+  const boxes = objects.map(objectBounds);
   const left = Math.min(...boxes.map((box) => box.left));
   const right = Math.max(...boxes.map((box) => box.right));
   const top = Math.min(...boxes.map((box) => box.top));

@@ -11,7 +11,11 @@ export type ToolType =
   | 'rect'
   | 'circle'
   | 'triangle'
+  | 'diamond'
+  | 'checkbox'
   | 'frame';
+
+export type LibraryMode = 'templates' | 'tools';
 
 interface CanvasState {
   scale: number;
@@ -21,7 +25,7 @@ interface CanvasState {
   editingId: string | null;
   clipboard: CanvasObject | null;
   contextMenu: { x: number; y: number } | null;
-  isTemplatesOpen: boolean;
+  libraryMode: LibraryMode | null;
   isCommentsOpen: boolean;
 
   stickyColor: string;
@@ -37,7 +41,7 @@ interface CanvasState {
   setEditingId: (id: string | null) => void;
   setClipboard: (obj: CanvasObject | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
-  setTemplatesOpen: (open: boolean) => void;
+  setLibraryMode: (mode: LibraryMode | null) => void;
   setCommentsOpen: (open: boolean) => void;
   setStickyColor: (color: string) => void;
   setShapeColor: (color: string) => void;
@@ -54,7 +58,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   editingId: null,
   clipboard: null,
   contextMenu: null,
-  isTemplatesOpen: false,
+  libraryMode: null,
   isCommentsOpen: false,
   stickyColor: '#fef08a',
   shapeColor: '#bfdbfe',
@@ -69,7 +73,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   setEditingId: (editingId) => set({ editingId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
-  setTemplatesOpen: (isTemplatesOpen) => set({ isTemplatesOpen }),
+  setLibraryMode: (libraryMode) => set({ libraryMode }),
   setCommentsOpen: (isCommentsOpen) => set({ isCommentsOpen }),
   setStickyColor: (stickyColor) => set({ stickyColor }),
   setShapeColor: (shapeColor) => set({ shapeColor }),

@@ -19,9 +19,10 @@ import {
   CircleSlash,
   X,
   Square,
+  Check,
 } from 'lucide-react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { objectsMap, awareness, undoManager } from '../lib/yjs';
+import { objectsMap, awareness, toggleCheckbox, undoManager } from '../lib/yjs';
 import { generateUUID } from '../utils/uuid';
 import { syncConfig } from '../lib/config';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
@@ -176,8 +177,8 @@ export function SelectionMenu() {
 
   // #ENG Shapes and sticky notes share the text-formatting controls.
   // #RU Фигуры и стикеры используют общие настройки форматирования текста.
-  const isShape = ['rect', 'circle', 'triangle', 'shape'].includes(obj.type);
-  const hasText = obj.type === 'text' || obj.type === 'sticky' || isShape;
+  const isShape = ['rect', 'circle', 'triangle', 'diamond', 'shape'].includes(obj.type);
+  const hasText = ['text', 'sticky', 'checkbox'].includes(obj.type) || isShape;
 
   const currentFontSize = obj.fontSize || (obj.type === 'text' ? 24 : 16);
   const currentFontFamily = obj.fontFamily || 'Inter';
@@ -207,6 +208,19 @@ export function SelectionMenu() {
       </div>
 
       <div className="w-px h-5 bg-gray-200 mx-1" />
+
+      {obj.type === 'checkbox' && (
+        <button
+          type="button"
+          aria-label="Отметить выполнение"
+          aria-pressed={Boolean(obj.checked)}
+          disabled={obj.isLocked}
+          onClick={() => toggleCheckbox(obj.id)}
+          className={`flex h-8 w-8 items-center justify-center rounded-md ${obj.checked ? 'bg-blue-50 text-blue-600' : 'text-gray-700 hover:bg-gray-100'}`}
+        >
+          <Check size={18} aria-hidden="true" />
+        </button>
+      )}
 
       {hasText && (
         <div className="relative">

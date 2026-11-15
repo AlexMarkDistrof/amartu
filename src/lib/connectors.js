@@ -16,10 +16,11 @@ function edge(object, towards) {
   const direction = rotate(towards.x - origin.x, towards.y - origin.y, -(object.rotation || 0));
   const halfWidth = Math.max(object.width / 2, 0.001);
   const halfHeight = Math.max(object.height / 2, 0.001);
-  const ratio =
-    object.type === 'circle'
-      ? Math.hypot(direction.x / halfWidth, direction.y / halfHeight)
-      : Math.max(Math.abs(direction.x) / halfWidth, Math.abs(direction.y) / halfHeight);
+  const x = Math.abs(direction.x) / halfWidth;
+  const y = Math.abs(direction.y) / halfHeight;
+  let ratio = Math.max(x, y);
+  if (object.type === 'circle') ratio = Math.hypot(x, y);
+  if (object.type === 'diamond') ratio = x + y;
   if (!ratio) return origin;
   const offset = rotate(direction.x / ratio, direction.y / ratio, object.rotation || 0);
   return { x: origin.x + offset.x, y: origin.y + offset.y };

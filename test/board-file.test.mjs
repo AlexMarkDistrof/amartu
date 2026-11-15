@@ -34,3 +34,12 @@ test('импорт отклоняет неверную версию, разме�
   assert.throws(() => parseBoardFile(file([object, object])));
   assert.throws(() => parseBoardFile(file([{ ...object, type: 'pen', points: [0, 1, 2] }])));
 });
+
+test('экспорт и импорт сохраняют отметку задачи и фигуру развилки', () => {
+  const items = [
+    { ...object, id: 'task', type: 'checkbox', checked: true },
+    { ...object, id: 'decision', type: 'diamond', text: 'Готово?' },
+  ];
+  assert.deepEqual(parseBoardFile(serializeBoardFile('demo', items)), items);
+  assert.throws(() => parseBoardFile(file([{ ...items[0], checked: 'yes' }])));
+});

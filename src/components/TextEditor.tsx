@@ -67,7 +67,7 @@ export function TextEditor() {
     background: 'rgba(255, 255, 255, 0.9)',
     resize: 'none',
     overflow: 'hidden',
-    textAlign: obj.align || (obj.type === 'text' ? 'left' : 'center'),
+    textAlign: obj.align || (obj.type === 'text' || obj.type === 'checkbox' ? 'left' : 'center'),
     color: obj.textColor || '#1f2937',
     zIndex: 100,
     borderRadius: '4px',

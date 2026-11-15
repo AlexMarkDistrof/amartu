@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useCanvasStore, ToolType } from '../stores/canvasStore';
 import { undoManager } from '../lib/yjs';
 import { ignoresBoardShortcut, toolShortcuts } from '../lib/board-keyboard';
-import { Frame } from 'lucide-react';
+import { Diamond, Frame, Plus } from 'lucide-react';
 
 const COLORS = [
   '#fef08a',
@@ -50,7 +50,29 @@ const PEN_WIDTHS = [
   { label: 'Тонкая', width: 2 },
   { label: 'Средняя', width: 4 },
   { label: 'Толстая', width: 8 },
+  { label: 'Маркер', width: 18 },
 ];
+
+const SHAPES = [
+  {
+    id: 'rect',
+    label: 'Прямоугольник',
+    icon: <div className="h-4 w-4 rounded-sm border-2 border-current" />,
+  },
+  {
+    id: 'circle',
+    label: 'Круг',
+    icon: <div className="h-4 w-4 rounded-full border-2 border-current" />,
+  },
+  {
+    id: 'triangle',
+    label: 'Треугольник',
+    icon: (
+      <div className="h-0 w-0 border-x-[8px] border-b-[14px] border-x-transparent border-b-current" />
+    ),
+  },
+  { id: 'diamond', label: 'Ромб', icon: <Diamond size={18} /> },
+] as const;
 
 const Icons = {
   select: (
@@ -197,7 +219,7 @@ export function Toolbar() {
   const {
     tool,
     setTool,
-    setTemplatesOpen,
+    setLibraryMode,
     stickyColor,
     setStickyColor,
     shapeColor,
@@ -211,6 +233,7 @@ export function Toolbar() {
   } = useCanvasStore();
   const [activeFlyout, setActiveFlyout] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const shapeActive = SHAPES.some((shape) => shape.id === tool);
 
   useEffect(() => {
     const handlePointerDownOutside = (e: PointerEvent) => {
@@ -259,7 +282,7 @@ export function Toolbar() {
   return (
     <div
       ref={toolbarRef}
-      className="absolute top-1/2 left-4 -translate-y-1/2 z-50 flex flex-col gap-3"
+      className="editor-toolbar absolute top-1/2 left-4 -translate-y-1/2 z-50 flex flex-col gap-3"
     >
       <div className="flex flex-col gap-1.5 bg-white p-1.5 rounded-2xl shadow-xl border border-gray-200">
         <button
@@ -281,8 +304,8 @@ export function Toolbar() {
 
         <button
           onClick={() => handleToolClick('rect', true)}
-          className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${['rect', 'circle', 'triangle'].includes(tool) || activeFlyout === 'rect' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
-          {...toolLabels('Фигуры', 'rect', ['rect', 'circle', 'triangle'].includes(tool))}
+          className={`relative flex items-center justify-center w-12 h-12 rounded-xl transition-all ${shapeActive || activeFlyout === 'rect' ? 'bg-blue-100 text-blue-600' : 'text-gray-600 hover:bg-gray-100'}`}
+          {...toolLabels('Фигуры', 'rect', shapeActive)}
         >
           {Icons.shape}
           <div className="absolute bottom-1 right-1 w-0 h-0 border-l-[4px] border-l-transparent border-t-[4px] border-t-current border-r-[4px] border-r-transparent opacity-50"></div>
@@ -324,11 +347,25 @@ export function Toolbar() {
         <div className="w-full h-px bg-gray-200 my-0.5"></div>
 
         <button
-          onClick={() => setTemplatesOpen(true)}
+          onClick={() => {
+            setActiveFlyout(null);
+            setLibraryMode('templates');
+          }}
           className="flex items-center justify-center w-12 h-12 rounded-xl text-gray-600 hover:bg-gray-100 transition-all"
           title="Шаблоны"
         >
           {Icons.templates}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveFlyout(null);
+            setLibraryMode('tools');
+          }}
+          className="flex h-12 w-12 items-center justify-center rounded-xl text-gray-600 transition-all hover:bg-gray-100"
+          title="Библиотека инструментов"
+        >
+          <Plus size={22} aria-hidden="true" />
         </button>
       </div>
 
@@ -437,34 +474,12 @@ export function Toolbar() {
       {activeFlyout === 'rect' && (
         <div className="absolute left-16 top-24 ml-2 bg-white p-3 rounded-xl shadow-2xl border border-gray-200 w-60 animate-in slide-in-from-left-2 duration-200 flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            {[
-              {
-                id: 'rect',
-                label: 'Прямоугольник',
-                icon: <div className="w-4 h-4 border-2 border-gray-600 rounded-sm" />,
-              },
-              {
-                id: 'circle',
-                label: 'Круг',
-                icon: <div className="w-4 h-4 border-2 border-gray-600 rounded-full" />,
-              },
-              {
-                id: 'triangle',
-                label: 'Треугольник',
-                icon: (
-                  <div className="w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[14px] border-b-gray-600" />
-                ),
-              },
-            ].map((shape) => (
+            {SHAPES.map((shape) => (
               <button
                 key={shape.id}
-                {...toolLabels(
-                  shape.label,
-                  shape.id as 'rect' | 'circle' | 'triangle',
-                  tool === shape.id,
-                )}
+                {...toolLabels(shape.label, shape.id, tool === shape.id)}
                 onClick={() => {
-                  setTool(shape.id as ToolType);
+                  setTool(shape.id);
                   setActiveFlyout(null);
                 }}
                 className="flex items-center gap-3 px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded-lg text-left"

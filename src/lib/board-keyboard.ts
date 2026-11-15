@@ -7,6 +7,8 @@ export const toolShortcuts = {
   rect: 'R',
   circle: 'O',
   triangle: 'G',
+  diamond: 'D',
+  checkbox: 'K',
   arrow: 'A',
   pen: 'P',
   frame: 'F',

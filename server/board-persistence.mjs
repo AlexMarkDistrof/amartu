@@ -3,6 +3,25 @@
 import { Y } from './yjs.mjs';
 import { randomUUID } from 'node:crypto';
 
+export async function loadBoardDocument(pool, document, boardId, throughId = null) {
+  const snapshot = await pool.query(
+    `SELECT snapshot_data, last_update_id FROM board_snapshots
+      WHERE board_id = $1 AND ($2::bigint IS NULL OR last_update_id <= $2)
+      ORDER BY last_update_id DESC, created_at DESC LIMIT 1`,
+    [boardId, throughId],
+  );
+  const saved = snapshot.rows[0];
+  if (saved) Y.applyUpdate(document, new Uint8Array(saved.snapshot_data));
+  const lastId = String(saved?.last_update_id ?? 0);
+  const { rows } = await pool.query(
+    `SELECT id, update_data FROM board_updates
+      WHERE board_id = $1 AND id > $2 AND ($3::bigint IS NULL OR id <= $3) ORDER BY id`,
+    [boardId, lastId, throughId],
+  );
+  rows.forEach((row) => Y.applyUpdate(document, new Uint8Array(row.update_data)));
+  return rows.length ? String(rows.at(-1).id) : lastId;
+}
+
 export function createBoardPersistence(pool, getDocument, onFailure) {
   const rooms = new Map();
 
@@ -11,20 +30,7 @@ export function createBoardPersistence(pool, getDocument, onFailure) {
       const state = { pending: Promise.resolve(), error: null, ready: null, lastId: '0' };
       state.ready = (async () => {
         const document = getDocument(boardId);
-        const snapshot = await pool.query(
-          'SELECT snapshot_data, last_update_id FROM board_snapshots WHERE board_id = $1 ORDER BY last_update_id DESC, created_at DESC LIMIT 1',
-          [boardId],
-        );
-        if (snapshot.rows[0]) {
-          Y.applyUpdate(document, new Uint8Array(snapshot.rows[0].snapshot_data));
-          state.lastId = String(snapshot.rows[0].last_update_id);
-        }
-        const { rows } = await pool.query(
-          'SELECT id, update_data FROM board_updates WHERE board_id = $1 AND id > $2 ORDER BY id',
-          [boardId, state.lastId],
-        );
-        rows.forEach((row) => Y.applyUpdate(document, new Uint8Array(row.update_data)));
-        if (rows.length) state.lastId = String(rows.at(-1).id);
+        state.lastId = await loadBoardDocument(pool, document, boardId);
         document.on('update', (update) => {
           if (state.error) return;
           const buffer = Buffer.from(update);

@@ -18,6 +18,7 @@ import {
 import { Brand } from './Brand';
 import { ThemePicker, ThemeGallery } from './ThemePicker';
 import { BoardPreview } from './BoardPreview';
+import { BoardCover } from './BoardCover';
 
 export default function Dashboard() {
   const [user, setUser] = useState<Account | null>(null);
@@ -452,23 +453,13 @@ export default function Dashboard() {
                 </p>
               ) : (
                 <div className="boards-grid">
-                  {filteredBoards.map((board, index) => (
+                  {filteredBoards.map((board) => (
                     <a
                       key={board.id}
                       href={'/?board=' + encodeURIComponent(board.id)}
                       className="board-card"
                     >
-                      <div
-                        className={'board-thumbnail thumbnail-' + (index % 4)}
-                        aria-hidden="true"
-                      >
-                        <span className="thumbnail-frame">
-                          <i />
-                          <i />
-                          <i />
-                        </span>
-                        <span className="thumbnail-line" />
-                      </div>
+                      <BoardCover boardId={board.id} updatedAt={board.updatedAt} />
                       <div className="board-card-info">
                         <div>
                           <h3>{board.title}</h3>

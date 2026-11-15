@@ -1423,62 +1423,16 @@ a {
 }
 .board-thumbnail {
   height: 155px;
-  display: grid;
-  place-items: center;
   background-color: var(--canvas);
   background-image: radial-gradient(var(--grid) 0.7px, transparent 0.7px);
   background-size: 13px 13px;
   position: relative;
+  overflow: hidden;
 }
-.thumbnail-frame {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 13px;
-  padding: 20px 14px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  width: 75%;
-}
-.thumbnail-frame i {
-  display: block;
-  height: 42px;
-  width: 37px;
-  background: #c2b5e8;
-  border-radius: 2px;
-  transform: rotate(-6deg);
-  box-shadow: 0 3px 8px #00000018;
-}
-.thumbnail-frame i:nth-child(2) {
-  background: #d9d1b1;
-  transform: rotate(5deg);
-}
-.thumbnail-frame i:nth-child(3) {
-  background: #aac4b5;
-  transform: rotate(-3deg);
-}
-.thumbnail-1 .thumbnail-frame {
-  transform: rotate(3deg);
-}
-.thumbnail-1 .thumbnail-frame i:first-child {
-  background: #bfd1e8;
-}
-.thumbnail-2 .thumbnail-frame i:nth-child(2) {
-  background: #deb8ca;
-}
-.thumbnail-3 .thumbnail-frame {
-  transform: rotate(-3deg);
-}
-.thumbnail-line {
+.board-thumbnail-content {
   position: absolute;
-  height: 1px;
-  width: 40%;
-  background: var(--border);
-  top: 50%;
-}
-.thumbnail-frame {
-  z-index: 1;
+  inset: 0;
+  pointer-events: none;
 }
 .board-card-info {
   display: flex;
@@ -1609,14 +1563,6 @@ a {
   .board-thumbnail {
     height: 125px;
   }
-  .thumbnail-frame {
-    padding: 16px 8px;
-    gap: 8px;
-  }
-  .thumbnail-frame i {
-    width: 26px;
-    height: 32px;
-  }
   .board-card-info {
     padding: 13px;
   }
@@ -1710,13 +1656,6 @@ a {
   }
   .board-thumbnail {
     height: 120px;
-  }
-  .thumbnail-frame {
-    width: 85%;
-    gap: 5px;
-  }
-  .thumbnail-frame i {
-    width: 23px;
   }
   .board-card-info h3 {
     font-size: 11px;

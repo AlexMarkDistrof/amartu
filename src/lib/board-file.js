@@ -37,7 +37,7 @@ const stringFields = [
 ];
 const booleanFields = ['isBold', 'isTransparent', 'isLocked'];
 
-function validateObject(value) {
+export function validateBoardObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Некорректный объект доски.');
   if (!types.has(value.type)) throw new Error('Неизвестный тип объекта.');
@@ -116,7 +116,7 @@ export function parseBoardFile(text) {
   ) {
     throw new Error('Ожидается файл Amartu версии 1, до 10 000 объектов.');
   }
-  const objects = data.objects.map(validateObject);
+  const objects = data.objects.map(validateBoardObject);
   if (new Set(objects.map((object) => object.id)).size !== objects.length)
     throw new Error('В файле повторяются ID объектов.');
   return objects;

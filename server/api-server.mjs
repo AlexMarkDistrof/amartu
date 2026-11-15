@@ -19,6 +19,7 @@ import { createRateLimiter } from './rate-limit.mjs';
 import { getCurrentUser } from './session-user.mjs';
 import { HttpError } from './http-error.mjs';
 import { handleBoardFeatures } from './board-features.mjs';
+import { getBoardCover } from './board-cover.mjs';
 
 const host = process.env.AMARTU_API_HOST || '127.0.0.1';
 const port = Number(process.env.AMARTU_API_PORT || 4000);
@@ -391,6 +392,26 @@ async function route(request, response) {
     } finally {
       client.release();
     }
+  }
+
+  const coverMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/cover$/);
+  if (coverMatch && request.method === 'GET') {
+    const user = await requireUser(request);
+    const boardId = coverMatch[1];
+    const pool = getPool();
+    const {
+      rows: [board],
+    } = await pool.query(
+      `SELECT GREATEST(0,
+         (SELECT id FROM board_updates WHERE board_id = boards.id ORDER BY id DESC LIMIT 1),
+         (SELECT MAX(last_update_id) FROM board_snapshots WHERE board_id = boards.id)
+       )::text AS revision
+         FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+        WHERE boards.id = $1 AND workspace_members.user_id = $2 AND boards.archived_at IS NULL`,
+      [boardId, user.id],
+    );
+    if (!board) throw new HttpError(404, 'Board not found.');
+    return send(response, 200, { objects: await getBoardCover(pool, boardId, board.revision) });
   }
 
   const boardMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})$/);

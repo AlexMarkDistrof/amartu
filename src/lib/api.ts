@@ -28,7 +28,10 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     response = await fetch(`${base}${path}`, {
       ...options,
       credentials: 'include',
-      headers: { 'content-type': 'application/json', ...options.headers },
+      headers: {
+        ...(options.body && { 'content-type': 'application/json' }),
+        ...options.headers,
+      },
     });
   } catch (error) {
     if (error instanceof TypeError)

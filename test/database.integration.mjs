@@ -88,6 +88,10 @@ try {
     body: { workspaceId, title: 'Integration board' },
   });
   await request(`/api/boards/${board.id}`, { cookie: viewer.cookie, status: 404 });
+  const coverPath = `/api/boards/${board.id}/cover`;
+  await request(coverPath, { status: 401 });
+  await request(coverPath, { cookie: viewer.cookie, status: 404 });
+  assert.deepEqual((await request(coverPath, { cookie: owner.cookie })).objects, []);
   const rename = (cookie, title, status = 200) =>
     request(`/api/boards/${board.id}`, { cookie, method: 'PATCH', body: { title }, status });
   await rename(undefined, 'Forbidden', 401);
@@ -157,6 +161,25 @@ try {
   first.getMap('objects').set('note', { text: 'Stored in PostgreSQL' });
   await storage.flush();
   const snapshot = await storage.snapshot(board.id, 'Перед изменением', owner.user.id);
+  const objects = first.getMap('objects');
+  const coverNote = {
+    id: 'cover-note',
+    type: 'sticky',
+    x: -850,
+    y: 200,
+    width: 150,
+    height: 100,
+    color: '#fef08a',
+    zIndex: 1,
+    text: 'Сохранённая заметка',
+  };
+  objects.set(coverNote.id, { ...coverNote, comments: ['Текст обсуждения'] });
+  await storage.flush();
+  const cover = await request(coverPath, { cookie: viewer.cookie });
+  assert.deepEqual(cover.objects, [coverNote]);
+  objects.delete(coverNote.id);
+  await storage.flush();
+  assert.deepEqual((await request(coverPath, { cookie: viewer.cookie })).objects, []);
   first.getMap('objects').set('later', { text: 'After snapshot' });
   await storage.flush();
   const listed = await request(`/api/boards/${board.id}/snapshots`, { cookie: viewer.cookie });

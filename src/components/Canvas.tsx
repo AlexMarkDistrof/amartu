@@ -7,18 +7,7 @@ import type { Layer as LayerNode } from 'konva/lib/Layer';
 import type { KonvaEventObject, Node } from 'konva/lib/Node';
 import type { Stage as StageNode } from 'konva/lib/Stage';
 import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
-import {
-  Stage,
-  Layer,
-  Rect,
-  Text,
-  Group,
-  Shape,
-  Transformer,
-  Arrow,
-  Line,
-  Ellipse,
-} from 'react-konva';
+import { Stage, Layer, Rect, Shape, Transformer, Arrow, Line } from 'react-konva';
 import { useCanvasStore } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
@@ -34,6 +23,7 @@ import { connectorPoints } from '../lib/connectors.js';
 import { moveObjects, moveSelection, type MoveSelection } from '../lib/board-move.js';
 import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import { useTheme } from './ThemeProvider';
+import { BoardObject } from './BoardObject';
 
 const CURSOR_SYNC_INTERVAL = 50;
 const DRAG_THRESHOLD = 5;
@@ -675,181 +665,17 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         <BackgroundGrid width={viewport.width} height={viewport.height} />
 
         <Layer ref={objectLayerRef}>
-          {renderOrder.map((obj) => {
-            const isSelected = selectedIds.includes(obj.id);
-
-            if (obj.type === 'arrow') {
-              return (
-                <Arrow
-                  key={obj.id}
-                  id={obj.id}
-                  x={obj.x}
-                  y={obj.y}
-                  points={connectorPoints(obj, objectsMap)}
-                  stroke={isSelected ? theme.canvasAccent : obj.color}
-                  fill={isSelected ? theme.canvasAccent : obj.color}
-                  strokeWidth={3}
-                  pointerLength={10}
-                  pointerWidth={10}
-                />
-              );
-            }
-
-            if (obj.type === 'pen') {
-              return (
-                <Line
-                  key={obj.id}
-                  id={obj.id}
-                  x={obj.x}
-                  y={obj.y}
-                  points={obj.points || []}
-                  stroke={obj.color}
-                  strokeWidth={obj.strokeWidth || 3}
-                  opacity={obj.opacity ?? 1}
-                  lineCap="round"
-                  lineJoin="round"
-                  tension={0.5}
-                />
-              );
-            }
-
-            return (
-              <Group
-                key={obj.id}
-                id={obj.id}
-                x={obj.x}
-                y={obj.y}
-                rotation={obj.rotation}
-                onTransformEnd={(e) => handleTransformEnd(obj.id, e)}
-              >
-                {obj.type === 'frame' && (
-                  <>
-                    <Rect
-                      width={obj.width}
-                      height={obj.height}
-                      fill={obj.color}
-                      stroke={isSelected ? theme.canvasAccent : '#94a3b8'}
-                      strokeWidth={1 / scale}
-                      cornerRadius={4}
-                    />
-                    <Text
-                      y={-28}
-                      width={obj.width}
-                      text={editingId === obj.id ? '' : obj.text || 'Фрейм'}
-                      fontSize={18}
-                      fill="#475569"
-                    />
-                  </>
-                )}
-                {obj.type === 'sticky' && (
-                  <Rect
-                    width={obj.width}
-                    height={obj.height}
-                    fill={obj.color}
-                    shadowBlur={6}
-                    shadowOpacity={0.1}
-                    shadowOffsetY={2}
-                    cornerRadius={4}
-                    stroke={isSelected ? theme.canvasAccent : undefined}
-                    strokeWidth={isSelected ? 2 : 0}
-                  />
-                )}
-                {(obj.type === 'rect' || obj.type === 'shape') && (
-                  <Rect
-                    width={obj.width}
-                    height={obj.height}
-                    fill={obj.isTransparent ? 'transparent' : obj.color}
-                    cornerRadius={8}
-                    stroke={
-                      isSelected
-                        ? theme.canvasAccent
-                        : obj.isTransparent
-                          ? obj.strokeColor || '#94a3b8'
-                          : 'transparent'
-                    }
-                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
-                  />
-                )}
-                {obj.type === 'circle' && (
-                  <Ellipse
-                    radiusX={obj.width / 2}
-                    radiusY={obj.height / 2}
-                    x={obj.width / 2}
-                    y={obj.height / 2}
-                    fill={obj.isTransparent ? 'transparent' : obj.color}
-                    stroke={
-                      isSelected
-                        ? theme.canvasAccent
-                        : obj.isTransparent
-                          ? obj.strokeColor || '#94a3b8'
-                          : 'transparent'
-                    }
-                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
-                  />
-                )}
-                {obj.type === 'triangle' && (
-                  <Line
-                    points={[obj.width / 2, 0, obj.width, obj.height, 0, obj.height]}
-                    closed
-                    fill={obj.isTransparent ? 'transparent' : obj.color}
-                    stroke={
-                      isSelected
-                        ? theme.canvasAccent
-                        : obj.isTransparent
-                          ? obj.strokeColor || '#94a3b8'
-                          : 'transparent'
-                    }
-                    strokeWidth={obj.isTransparent ? obj.strokeWidth || 2 : isSelected ? 2 : 0}
-                  />
-                )}
-
-                {obj.type !== 'frame' &&
-                  (obj.text || obj.type === 'text') &&
-                  editingId !== obj.id && (
-                    <Text
-                      text={obj.text ?? ''}
-                      width={obj.width}
-                      height={obj.height}
-                      padding={obj.type === 'text' ? 0 : 12}
-                      align={obj.align || (obj.type === 'text' ? 'left' : 'center')}
-                      verticalAlign={obj.type === 'text' ? 'top' : 'middle'}
-                      fontSize={obj.fontSize || (obj.type === 'text' ? 24 : 16)}
-                      fontFamily={obj.fontFamily || 'Inter, sans-serif'}
-                      fontStyle={obj.isBold ? 'bold' : 'normal'}
-                      fill={obj.textColor || (obj.type === 'text' ? '#1f2937' : '#000000')}
-                      wrap="word"
-                    />
-                  )}
-
-                {obj.tags && obj.tags.length > 0 && (
-                  <Group y={obj.height + 5}>
-                    {obj.tags.map((tag, i) => (
-                      <Rect
-                        key={tag}
-                        x={i * 50}
-                        width={45}
-                        height={16}
-                        fill="#e5e7eb"
-                        cornerRadius={8}
-                      />
-                    ))}
-                    {obj.tags.map((tag, i) => (
-                      <Text
-                        key={`text-${tag}`}
-                        x={i * 50}
-                        y={3}
-                        width={45}
-                        text={tag}
-                        fontSize={10}
-                        align="center"
-                        fill="#4b5563"
-                      />
-                    ))}
-                  </Group>
-                )}
-              </Group>
-            );
-          })}
+          {renderOrder.map((obj) => (
+            <BoardObject
+              key={obj.id}
+              object={obj}
+              objects={objectsMap}
+              scale={scale}
+              accent={selectedIds.includes(obj.id) ? theme.canvasAccent : undefined}
+              editing={editingId === obj.id}
+              onTransformEnd={(event) => handleTransformEnd(obj.id, event)}
+            />
+          ))}
 
           {drawingShape && (
             <Rect

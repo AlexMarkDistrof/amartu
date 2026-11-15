@@ -1,0 +1,73 @@
+import { Y } from './yjs.mjs';
+import { loadBoardDocument } from './board-persistence.mjs';
+import { validateBoardObject } from '../src/lib/board-file.js';
+import { connectorPoints } from '../src/lib/connectors.js';
+
+const MAX_COVERS = 64;
+const MAX_OBJECTS = 120;
+const MAX_POINTS = 128;
+const covers = new Map();
+
+function projectObject(object) {
+  try {
+    const { tags, comments, ...appearance } = object;
+    const valid = validateBoardObject(appearance);
+    if (valid.text) valid.text = valid.text.slice(0, 200);
+    return valid;
+  } catch {
+    return null;
+  }
+}
+
+function samplePoints(points) {
+  const count = points.length / 2;
+  if (count <= MAX_POINTS) return points;
+  return Array.from({ length: MAX_POINTS }, (_, index) => {
+    const offset = 2 * Math.round((index * (count - 1)) / (MAX_POINTS - 1));
+    return points.slice(offset, offset + 2);
+  }).flat();
+}
+
+async function renderData(pool, boardId, revision) {
+  const document = new Y.Doc();
+  try {
+    await loadBoardDocument(pool, document, boardId, revision);
+    const objects = document.getMap('objects');
+    const candidates = Array.from(objects.values())
+      .filter((object) => Number.isFinite(object?.zIndex))
+      .sort((a, b) => a.zIndex - b.zIndex);
+    const visible = [];
+    for (let index = candidates.length - 1; index >= 0; index -= 1) {
+      const object = projectObject(candidates[index]);
+      if (object) visible.push(object);
+      if (visible.length === MAX_OBJECTS) break;
+    }
+    return visible.reverse().map((object) => {
+      if (object.type === 'pen') return { ...object, points: samplePoints(object.points) };
+      if (object.type !== 'arrow') return object;
+      const { startObjectId, endObjectId, ...arrow } = object;
+      return {
+        ...arrow,
+        points: connectorPoints(object, { get: (id) => projectObject(objects.get(id)) }),
+      };
+    });
+  } finally {
+    document.destroy();
+  }
+}
+
+export async function getBoardCover(pool, boardId, revision) {
+  if (revision === '0') return [];
+  const key = `${boardId}:${revision}`;
+  const cached = covers.get(key);
+  const cover = cached ?? renderData(pool, boardId, revision);
+  covers.delete(key);
+  covers.set(key, cover);
+  if (covers.size > MAX_COVERS) covers.delete(covers.keys().next().value);
+  try {
+    return await cover;
+  } catch (error) {
+    if (covers.get(key) === cover) covers.delete(key);
+    throw error;
+  }
+}

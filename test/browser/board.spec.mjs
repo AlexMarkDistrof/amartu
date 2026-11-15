@@ -238,6 +238,66 @@ test('rename a board from its header and reopen it from the workspace', async ({
   expect(page.url()).toBe(boardUrl);
 });
 
+function coverHasColor(cover, rgb) {
+  return cover.locator('canvas').evaluate((canvas, color) => {
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 255 && color.every((value, channel) => data[i + channel] === value))
+        return true;
+    }
+    return false;
+  }, rgb);
+}
+
+test('workspace cards render saved canvas contents and reflect board edits', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  const title = 'Доска с обложкой';
+  await register(page, app, `cover-${suffix}@example.test`, 'Автор доски');
+  await createBoard(page, suffix, title);
+  const card = page.getByRole('link', { name: new RegExp(title) });
+  const cover = card.locator('.board-thumbnail');
+  async function backToCover() {
+    const response = page.waitForResponse((response) => response.url().endsWith('/cover'));
+    await page.getByRole('link', { name: 'Выйти из доски к списку досок' }).click();
+    await card.scrollIntoViewIfNeeded();
+    return response;
+  }
+  const blank = await backToCover();
+  expect(await blank.json()).toEqual({ objects: [] });
+  await expect(cover.locator('canvas')).toHaveCount(0);
+  await card.click();
+  await expectSaved(page);
+  await page.keyboard.press('KeyN');
+  await page.mouse.click(320, 350);
+  await page.keyboard.press('KeyO');
+  await page.mouse.click(550, 380);
+  await expectSaved(page);
+
+  const loaded = await backToCover();
+  expect((await loaded.json()).objects.map((object) => object.type)).toEqual(['sticky', 'circle']);
+  await expect.poll(() => coverHasColor(cover, [254, 240, 138])).toBe(true);
+  await expect.poll(() => coverHasColor(cover, [191, 219, 254])).toBe(true);
+  const desktop = await cover.boundingBox();
+  await page.setViewportSize({ width: 450, height: 800 });
+  await expect.poll(async () => (await cover.boundingBox()).height).toBe(120);
+  expect(desktop.height).toBeGreaterThan(120);
+  await expect.poll(() => coverHasColor(cover, [191, 219, 254])).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 860 });
+
+  await card.click();
+  await expectSaved(page);
+  await page.mouse.click(350, 381);
+  await page.keyboard.press('Delete');
+  await expectSaved(page);
+  const updated = await backToCover();
+  expect((await updated.json()).objects.map((object) => object.type)).toEqual(['circle']);
+  await expect.poll(() => coverHasColor(cover, [191, 219, 254])).toBe(true);
+  expect(await coverHasColor(cover, [254, 240, 138])).toBe(false);
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

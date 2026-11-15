@@ -92,6 +92,15 @@ try {
   await request(coverPath, { status: 401 });
   await request(coverPath, { cookie: viewer.cookie, status: 404 });
   assert.deepEqual((await request(coverPath, { cookie: owner.cookie })).objects, []);
+  const setFavorite = (cookie, favorite, status = 200) =>
+    request(`/api/boards/${board.id}/favorite`, {
+      cookie,
+      method: 'PATCH',
+      body: { favorite },
+      status,
+    });
+  await setFavorite(undefined, true, 401);
+  await setFavorite(viewer.cookie, true, 404);
   const rename = (cookie, title, status = 200) =>
     request(`/api/boards/${board.id}`, { cookie, method: 'PATCH', body: { title }, status });
   await rename(undefined, 'Forbidden', 401);
@@ -102,6 +111,21 @@ try {
   });
   const visible = await request(`/api/boards/${board.id}`, { cookie: viewer.cookie });
   assert.equal(visible.board.role, 'viewer');
+  async function listedBoard(cookie) {
+    const { boards } = await request(`/api/boards?workspaceId=${workspaceId}`, { cookie });
+    return boards.find((item) => item.id === board.id);
+  }
+  assert.equal((await listedBoard(viewer.cookie)).favorite, false);
+  await setFavorite(viewer.cookie, 'true', 400);
+  assert.equal((await setFavorite(viewer.cookie, true)).favorite, true);
+  assert.equal((await setFavorite(viewer.cookie, true)).favorite, true);
+  const favoriteBoard = await listedBoard(viewer.cookie);
+  assert.equal(favoriteBoard.favorite, true);
+  assert.equal(favoriteBoard.updatedAt, visible.board.updatedAt);
+  assert.equal((await listedBoard(owner.cookie)).favorite, false);
+  assert.equal((await setFavorite(viewer.cookie, false)).favorite, false);
+  assert.equal((await setFavorite(viewer.cookie, false)).favorite, false);
+  assert.equal((await listedBoard(viewer.cookie)).favorite, false);
   await rename(viewer.cookie, 'Forbidden', 403);
   await rename(owner.cookie, '  ', 400);
   await rename(owner.cookie, 'x'.repeat(241), 400);

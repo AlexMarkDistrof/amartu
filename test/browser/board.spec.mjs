@@ -298,6 +298,66 @@ test('workspace cards render saved canvas contents and reflect board edits', asy
   expect(await coverHasColor(cover, [254, 240, 138])).toBe(false);
 });
 
+test('favorite boards from their cards and find them with the workspace filter', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 430, height: 800 });
+  const suffix = randomUUID();
+  const featured = 'План команды';
+  const regular = 'Общие заметки';
+  await register(page, app, `favorite-${suffix}@example.test`, 'Автор доски');
+  await createBoard(page, suffix, featured);
+  const back = page.getByRole('link', { name: 'Выйти из доски к списку досок' });
+  await back.click();
+  await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Название новой доски' }).fill(regular);
+  await page.getByRole('button', { name: 'Создать доску', exact: true }).click();
+  await expectSaved(page);
+  await back.click();
+  const dashboardUrl = page.url();
+  const firstCard = page.getByRole('link', { name: new RegExp(featured) });
+  const secondCard = page.getByRole('link', { name: new RegExp(regular) });
+  const star = page.getByRole('button', { name: `Избранное: ${featured}` });
+  const filter = page.getByRole('button', { name: 'Избранное', exact: true });
+  const search = page.getByRole('textbox', { name: 'Найти доску' });
+  await expect(firstCard).toBeVisible();
+  await expect(secondCard).toBeVisible();
+  await expect(star).toHaveAttribute('aria-pressed', 'false');
+
+  await page.route('**/favorite', (route) => route.abort(), { times: 1 });
+  await star.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(star).toHaveAttribute('aria-pressed', 'false');
+  await expect(star).toHaveAttribute('aria-disabled', 'false');
+  await star.press('Space');
+  await expect(star).toHaveAttribute('aria-pressed', 'true');
+  expect(page.url()).toBe(dashboardUrl);
+
+  await filter.click();
+  await expect(firstCard).toBeVisible();
+  await expect(secondCard).toHaveCount(0);
+  await search.fill('заметки');
+  await expect(page.getByRole('heading', { name: 'Такой доски пока нет' })).toBeVisible();
+  await search.fill('команды');
+  await expect(firstCard).toBeVisible();
+
+  await page.evaluate(() => localStorage.setItem('amartu-theme', 'pearl'));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'pearl');
+  await expect(star).toHaveAttribute('aria-pressed', 'true');
+  await expect(secondCard).toBeVisible();
+  await filter.click();
+  await star.press('Enter');
+  await expect(page.getByRole('heading', { name: 'В избранном пока пусто' })).toBeVisible();
+  await expect(filter).toBeFocused();
+  await page.getByRole('button', { name: 'Показать все доски' }).click();
+  await expect(star).toHaveAttribute('aria-pressed', 'false');
+  await expect(secondCard).toBeVisible();
+  await page.reload();
+  await expect(star).toHaveAttribute('aria-pressed', 'false');
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

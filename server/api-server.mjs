@@ -274,10 +274,17 @@ async function route(request, response) {
     if (!workspaceId) throw new HttpError(400, 'workspaceId is required.');
     await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor', 'commenter', 'viewer']);
     const { rows } = await getPool().query(
-      'SELECT id, workspace_id, title, updated_at FROM boards WHERE workspace_id = $1 AND archived_at IS NULL ORDER BY updated_at DESC',
-      [workspaceId],
+      `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at,
+              board_favorites.board_id IS NOT NULL AS favorite
+         FROM boards LEFT JOIN board_favorites
+           ON board_favorites.board_id = boards.id AND board_favorites.user_id = $2
+        WHERE boards.workspace_id = $1 AND boards.archived_at IS NULL
+        ORDER BY boards.updated_at DESC`,
+      [workspaceId, user.id],
     );
-    return send(response, 200, { boards: rows.map(toBoard) });
+    return send(response, 200, {
+      boards: rows.map((row) => ({ ...toBoard(row), favorite: row.favorite })),
+    });
   }
 
   if (request.method === 'POST' && path === '/api/boards') {
@@ -392,6 +399,31 @@ async function route(request, response) {
     } finally {
       client.release();
     }
+  }
+
+  const favoriteMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/favorite$/);
+  if (favoriteMatch && request.method === 'PATCH') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const { favorite } = await readJson(request);
+    if (typeof favorite !== 'boolean') throw new HttpError(400, 'Favorite must be a boolean.');
+
+    const change = favorite
+      ? `INSERT INTO board_favorites (user_id, board_id)
+         SELECT $2, id FROM accessible ON CONFLICT (user_id, board_id) DO NOTHING`
+      : `DELETE FROM board_favorites USING accessible
+         WHERE board_favorites.user_id = $2 AND board_favorites.board_id = accessible.id`;
+    const { rowCount } = await getPool().query(
+      `WITH accessible AS (
+         SELECT boards.id
+           FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+          WHERE boards.id = $1 AND workspace_members.user_id = $2 AND boards.archived_at IS NULL
+       ), changed AS (${change})
+       SELECT id FROM accessible`,
+      [favoriteMatch[1], user.id],
+    );
+    if (!rowCount) throw new HttpError(404, 'Board not found.');
+    return send(response, 200, { favorite });
   }
 
   const coverMatch = path.match(/^\/api\/boards\/([A-Za-z0-9_-]{1,64})\/cover$/);

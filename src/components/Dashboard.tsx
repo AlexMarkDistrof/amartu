@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Account, type Board, type Workspace } from '../lib/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, type Account, type Board, type BoardListItem, type Workspace } from '../lib/api';
 import { WorkspaceMembers } from './WorkspaceMembers';
 import {
   ArrowLeft,
@@ -14,11 +14,12 @@ import {
   Sparkles,
   Layers3,
   ArrowRight,
+  Star,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { ThemePicker, ThemeGallery } from './ThemePicker';
 import { BoardPreview } from './BoardPreview';
-import { BoardCover } from './BoardCover';
+import { BoardCard } from './BoardCard';
 
 export default function Dashboard() {
   const [user, setUser] = useState<Account | null>(null);
@@ -30,11 +31,17 @@ export default function Dashboard() {
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState('');
-  const [boards, setBoards] = useState<Board[]>([]);
+  const [boards, setBoards] = useState<BoardListItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [boardsLoading, setBoardsLoading] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [pendingFavorites, setPendingFavorites] = useState<ReadonlySet<string>>(new Set());
+  const favoriteFilter = useRef<HTMLButtonElement>(null);
+  const favoriteRequests = useRef(
+    new Map<string, { workspaceId: string; result: Promise<{ favorite: boolean }> }>(),
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,13 +75,23 @@ export default function Dashboard() {
 
   useEffect(() => {
     setBoards([]);
+    setBoardsLoading(Boolean(workspaceId));
     if (!workspaceId) return;
     const controller = new AbortController();
-    setBoardsLoading(true);
-    api<{ boards: Board[] }>(`/api/boards?workspaceId=${encodeURIComponent(workspaceId)}`, {
-      signal: controller.signal,
-    })
-      .then((data) => setBoards(data.boards))
+    const pending = Array.from(favoriteRequests.current.values())
+      .filter((request) => request.workspaceId === workspaceId)
+      .map((request) => request.result);
+    // #ENG Returning to a workspace reads the list after any pending favorite changes there.
+    // #RU При возврате в пространство читаем список после незавершённых изменений избранного.
+    void Promise.allSettled(pending)
+      .then(async () => {
+        if (controller.signal.aborted) return;
+        const data = await api<{ boards: BoardListItem[] }>(
+          `/api/boards?workspaceId=${encodeURIComponent(workspaceId)}`,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) setBoards(data.boards);
+      })
       .catch((error) => {
         if (!controller.signal.aborted) setError(error.message);
       })
@@ -83,6 +100,38 @@ export default function Dashboard() {
       });
     return () => controller.abort();
   }, [workspaceId]);
+
+  async function toggleFavorite(board: BoardListItem, trigger: HTMLButtonElement) {
+    if (favoriteRequests.current.has(board.id)) return;
+    setError('');
+    const result = api<{ favorite: boolean }>(
+      `/api/boards/${encodeURIComponent(board.id)}/favorite`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ favorite: !board.favorite }),
+      },
+    );
+    favoriteRequests.current.set(board.id, { workspaceId: board.workspaceId, result });
+    setPendingFavorites(new Set(favoriteRequests.current.keys()));
+    try {
+      const { favorite } = await result;
+      const filter = favoriteFilter.current;
+      if (
+        !favorite &&
+        document.activeElement === trigger &&
+        filter?.getAttribute('aria-pressed') === 'true'
+      )
+        filter.focus();
+      setBoards((current) =>
+        current.map((item) => (item.id === board.id ? { ...item, favorite } : item)),
+      );
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Не удалось изменить избранное.');
+    } finally {
+      favoriteRequests.current.delete(board.id);
+      setPendingFavorites(new Set(favoriteRequests.current.keys()));
+    }
+  }
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,9 +207,14 @@ export default function Dashboard() {
 
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const canEdit = workspace && ['owner', 'editor'].includes(workspace.role);
-  const filteredBoards = boards.filter((board) =>
-    board.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+  const listedBoards = boards.filter(
+    (board) => board.workspaceId === workspaceId && (!favoritesOnly || board.favorite),
   );
+  const search = query.trim().toLocaleLowerCase();
+  const filteredBoards = listedBoards.filter((board) =>
+    board.title.toLocaleLowerCase().includes(search),
+  );
+  const favoritesEmpty = favoritesOnly && listedBoards.length === 0;
 
   if (loading)
     return (
@@ -433,18 +487,30 @@ export default function Dashboard() {
               )}
               <div className="boards-toolbar">
                 <h2>
-                  Все доски <span>{boards.length}</span>
+                  {favoritesOnly ? 'Избранные доски' : 'Все доски'}{' '}
+                  <span>{listedBoards.length}</span>
                 </h2>
                 {workspace && (
-                  <label className="board-search">
-                    <Search size={15} />
-                    <input
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      placeholder="Найти доску…"
-                      aria-label="Найти доску"
-                    />
-                  </label>
+                  <div className="board-list-controls">
+                    <button
+                      type="button"
+                      ref={favoriteFilter}
+                      className="board-favorite-filter"
+                      aria-pressed={favoritesOnly}
+                      onClick={() => setFavoritesOnly((current) => !current)}
+                    >
+                      <Star size={15} aria-hidden="true" /> Избранное
+                    </button>
+                    <label className="board-search">
+                      <Search size={15} aria-hidden="true" />
+                      <input
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder="Найти доску…"
+                        aria-label="Найти доску"
+                      />
+                    </label>
+                  </div>
                 )}
               </div>
               {boardsLoading ? (
@@ -454,24 +520,12 @@ export default function Dashboard() {
               ) : (
                 <div className="boards-grid">
                   {filteredBoards.map((board) => (
-                    <a
+                    <BoardCard
                       key={board.id}
-                      href={'/?board=' + encodeURIComponent(board.id)}
-                      className="board-card"
-                    >
-                      <BoardCover boardId={board.id} updatedAt={board.updatedAt} />
-                      <div className="board-card-info">
-                        <div>
-                          <h3>{board.title}</h3>
-                          <p>
-                            {board.updatedAt
-                              ? 'Обновлено ' + new Date(board.updatedAt).toLocaleDateString('ru-RU')
-                              : 'Новая доска'}
-                          </p>
-                        </div>
-                        <ArrowUpRight size={17} />
-                      </div>
-                    </a>
+                      board={board}
+                      favoritePending={pendingFavorites.has(board.id)}
+                      onToggleFavorite={(trigger) => void toggleFavorite(board, trigger)}
+                    />
                   ))}
                 </div>
               )}
@@ -479,28 +533,47 @@ export default function Dashboard() {
                 <div className="workspace-empty">
                   <Layers3 size={38} />
                   <h2>
-                    {query
-                      ? 'Такой доски пока нет'
-                      : workspace
-                        ? 'Место для первой идеи'
-                        : 'Создайте своё пространство'}
+                    {favoritesEmpty
+                      ? 'В избранном пока пусто'
+                      : search
+                        ? 'Такой доски пока нет'
+                        : workspace
+                          ? 'Место для первой идеи'
+                          : 'Создайте своё пространство'}
                   </h2>
                   <p>
-                    {query
-                      ? 'Попробуйте другое название.'
-                      : workspace
-                        ? 'Создайте доску и начните с заметки, схемы или готового шаблона.'
-                        : 'Укажите название и адрес в панели слева, затем добавьте первую доску.'}
+                    {favoritesEmpty
+                      ? 'Отметьте нужную доску звёздочкой в общем списке.'
+                      : search
+                        ? 'Попробуйте другое название.'
+                        : workspace
+                          ? 'Создайте доску и начните с заметки, схемы или готового шаблона.'
+                          : 'Укажите название и адрес в панели слева, затем добавьте первую доску.'}
                   </p>
-                  {canEdit && !query && (
+                  {favoritesEmpty ? (
                     <button
                       type="button"
                       className="button-secondary"
-                      onClick={() => setCreatingBoard(true)}
+                      onClick={() => {
+                        setFavoritesOnly(false);
+                        setQuery('');
+                        favoriteFilter.current?.focus();
+                      }}
                     >
-                      <Plus size={15} />
-                      Создать первую доску
+                      Показать все доски
                     </button>
+                  ) : (
+                    canEdit &&
+                    !search && (
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        onClick={() => setCreatingBoard(true)}
+                      >
+                        <Plus size={15} />
+                        Создать первую доску
+                      </button>
+                    )
                   )}
                 </div>
               )}

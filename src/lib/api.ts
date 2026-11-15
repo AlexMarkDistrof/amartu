@@ -17,6 +17,9 @@ export interface Board {
   updatedAt?: string;
   role?: string;
 }
+export interface BoardListItem extends Board {
+  favorite: boolean;
+}
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const base =

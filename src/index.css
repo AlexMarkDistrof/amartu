@@ -1376,6 +1376,35 @@ a {
   color: var(--muted);
   margin-left: 8px;
 }
+.board-list-controls {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.board-favorite-filter,
+.board-favorite {
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface);
+}
+.board-favorite-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.board-favorite-filter:hover,
+.board-favorite:hover {
+  color: var(--fg);
+}
+.board-favorite-filter[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .board-search {
   display: flex;
   align-items: center;
@@ -1384,6 +1413,7 @@ a {
   border-radius: 9px;
   padding: 9px 12px;
   width: 230px;
+  min-width: 0;
   color: var(--muted);
   background: var(--surface);
 }
@@ -1406,7 +1436,7 @@ a {
   gap: 20px;
 }
 .board-card {
-  display: block;
+  position: relative;
   border: 1px solid var(--border);
   border-radius: 13px;
   overflow: hidden;
@@ -1420,6 +1450,33 @@ a {
   border-color: var(--accent);
   transform: translateY(-3px);
   box-shadow: 0 12px 30px #00000020;
+}
+.board-card-link {
+  display: block;
+  height: 100%;
+}
+.board-card-link:focus-visible {
+  outline-offset: -3px;
+}
+.board-favorite {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+.board-favorite[aria-pressed='true'] {
+  color: var(--accent);
+}
+.board-favorite[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.board-favorite[aria-disabled='true'] {
+  cursor: wait;
+  opacity: 0.65;
 }
 .board-thumbnail {
   height: 155px;
@@ -1648,8 +1705,11 @@ a {
     flex-wrap: wrap;
     gap: 15px;
   }
-  .board-search {
+  .board-list-controls {
     width: 100%;
+  }
+  .board-search {
+    flex: 1;
   }
   .boards-grid {
     grid-template-columns: 1fr;
@@ -1684,6 +1744,12 @@ a {
   }
   .workspace-empty {
     padding: 40px 0;
+  }
+}
+@media (pointer: coarse) {
+  .board-favorite {
+    width: 44px;
+    height: 44px;
   }
 }
 .editor-shell .shadow-xl,

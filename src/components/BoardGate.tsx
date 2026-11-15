@@ -55,6 +55,7 @@ export default function BoardGate() {
         title={board?.title}
         workspaceId={board?.workspaceId}
         role={board?.role}
+        onTitleChanged={(title) => setBoard((current) => current && { ...current, title })}
       />
     </Suspense>
   );

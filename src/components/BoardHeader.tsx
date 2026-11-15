@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Upload, ArrowLeft, History } from 'lucide-react';
+import { Check, Copy, Download, Upload, ArrowLeft, History, Pencil } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { syncConfig } from '../lib/config';
 import { objectsMap, ydoc, undoManager } from '../lib/yjs';
@@ -7,22 +7,27 @@ import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
 import { BoardHistory } from './BoardHistory';
 import { ThemePicker } from './ThemePicker';
+import { RenameBoardDialog } from './RenameBoardDialog';
 
 export function BoardHeader({
   readOnly = false,
   title = 'Amartu Board',
   workspaceId,
+  onTitleChanged,
 }: {
   readOnly?: boolean;
   title?: string;
   workspaceId?: string;
+  onTitleChanged?: (title: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
   const { boardId } = syncConfig;
+  const canRename = syncConfig.managed && !readOnly && onTitleChanged;
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
@@ -100,9 +105,34 @@ export function BoardHeader({
         <span>К доскам</span>
       </a>
       <div className="board-name">
-        <strong title={title}>{title}</strong>
+        {canRename ? (
+          <button
+            type="button"
+            className="board-title-button"
+            aria-label={`Переименовать доску «${title}»`}
+            aria-haspopup="dialog"
+            title={title}
+            onClick={() => setRenameOpen(true)}
+          >
+            <strong>{title}</strong>
+            <Pencil aria-hidden="true" size={12} />
+          </button>
+        ) : (
+          <strong title={title}>{title}</strong>
+        )}
         <small>Amartu</small>
       </div>
+      {renameOpen && canRename && (
+        <RenameBoardDialog
+          boardId={boardId}
+          title={title}
+          onClose={() => setRenameOpen(false)}
+          onSaved={(nextTitle) => {
+            canRename(nextTitle);
+            setRenameOpen(false);
+          }}
+        />
+      )}
       <input
         ref={fileInput}
         type="file"

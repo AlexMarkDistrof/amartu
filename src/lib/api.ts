@@ -43,6 +43,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       'This email is already registered.': 'Этот email уже зарегистрирован. Попробуйте войти.',
       'Authentication required.': 'Войдите, чтобы открыть пространство.',
       'Board not found.': 'Доска не найдена или у вас нет доступа.',
+      'Board title must contain 1–240 characters.': 'Введите название от 1 до 240 символов.',
+      'Insufficient workspace permission.': 'Недостаточно прав в этом пространстве.',
       'This workspace slug is already in use.': 'Этот адрес пространства занят. Выберите другой.',
       'The user must register before joining a workspace.':
         'Сначала коллеге нужно создать аккаунт в Amartu.',

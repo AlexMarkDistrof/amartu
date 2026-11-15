@@ -202,6 +202,42 @@ test('board dialogs contain keyboard focus and return it on Escape', async ({ pa
   }
 });
 
+test('rename a board from its header and reopen it from the workspace', async ({ page, app }) => {
+  await page.setViewportSize({ width: 430, height: 760 });
+  const suffix = randomUUID();
+  const originalTitle = 'Черновик';
+  const newTitle = 'План команды на следующую рабочую неделю';
+  await register(page, app, `rename-${suffix}@example.test`, 'Редактор проекта');
+  await createBoard(page, suffix, originalTitle);
+  const boardUrl = page.url();
+  const rename = page.getByRole('button', { name: /Переименовать доску «/ });
+  await rename.click();
+  const dialog = page.getByRole('dialog', { name: 'Переименовать доску' });
+  const input = dialog.getByRole('textbox', { name: 'Название доски' });
+  const save = dialog.getByRole('button', { name: 'Сохранить' });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(originalTitle);
+  await input.fill('   ');
+  await expect(save).toBeDisabled();
+  await input.fill('Отменённая правка');
+  await page.keyboard.press('Escape');
+  await expect(rename).toBeFocused();
+  await expect(rename).toHaveText(originalTitle);
+
+  await rename.click();
+  await input.fill(`  ${newTitle}  `);
+  await input.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(rename).toBeFocused();
+  await expect(rename).toHaveText(newTitle);
+  expect(page.url()).toBe(boardUrl);
+
+  await page.getByRole('link', { name: 'Выйти из доски к списку досок' }).click();
+  await page.getByRole('link', { name: new RegExp(newTitle) }).click();
+  await expect(rename).toHaveText(newTitle);
+  expect(page.url()).toBe(boardUrl);
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

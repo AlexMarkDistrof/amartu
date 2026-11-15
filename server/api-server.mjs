@@ -90,6 +90,10 @@ const toBoard = (row) => ({
   updatedAt: row.updated_at,
   role: row.role,
 });
+const normalizeBoardTitle = (value) => {
+  const title = typeof value === 'string' ? value.trim() : '';
+  return title.length <= 240 && !title.includes('\0') ? title : '';
+};
 
 async function requireUser(request) {
   const user = await getCurrentUser(request);
@@ -279,9 +283,9 @@ async function route(request, response) {
     assertTrustedOrigin(request);
     const user = await requireUser(request);
     const { workspaceId, id: requestedId, title: rawTitle } = await readJson(request);
-    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    const title = normalizeBoardTitle(rawTitle);
     const boardId = typeof requestedId === 'string' ? requestedId : `board-${randomUUID()}`;
-    if (!workspaceId || !isBoardId(boardId) || !title || title.length > 240)
+    if (!workspaceId || !isBoardId(boardId) || !title)
       throw new HttpError(400, 'Board data is invalid.');
     await requireWorkspaceRole(user.id, workspaceId, ['owner', 'editor']);
     const client = await getPool().connect();
@@ -400,6 +404,52 @@ async function route(request, response) {
     );
     if (!rows[0]) throw new HttpError(404, 'Board not found.');
     return send(response, 200, { board: toBoard(rows[0]) });
+  }
+
+  if (boardMatch && request.method === 'PATCH') {
+    assertTrustedOrigin(request);
+    const user = await requireUser(request);
+    const { title: rawTitle } = await readJson(request);
+    const title = normalizeBoardTitle(rawTitle);
+    if (!title) throw new HttpError(400, 'Board title must contain 1–240 characters.');
+
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const {
+        rows: [board],
+      } = await client.query(
+        `SELECT boards.id, boards.workspace_id, boards.title, boards.updated_at, workspace_members.role
+           FROM boards JOIN workspace_members ON workspace_members.workspace_id = boards.workspace_id
+          WHERE boards.id = $1 AND workspace_members.user_id = $2 AND boards.archived_at IS NULL
+          FOR UPDATE OF boards`,
+        [boardMatch[1], user.id],
+      );
+      if (!board) throw new HttpError(404, 'Board not found.');
+      if (!['owner', 'editor'].includes(board.role))
+        throw new HttpError(403, 'Insufficient workspace permission.');
+
+      if (title !== board.title) {
+        const {
+          rows: [renamed],
+        } = await client.query(
+          'UPDATE boards SET title = $2, updated_at = NOW() WHERE id = $1 RETURNING title, updated_at',
+          [board.id, title],
+        );
+        await client.query(
+          'INSERT INTO audit_events (id, workspace_id, actor_id, action, entity_type, entity_id) VALUES ($1, $2, $3, $4, $5, $6)',
+          [randomUUID(), board.workspace_id, user.id, 'board.renamed', 'board', board.id],
+        );
+        Object.assign(board, renamed);
+      }
+      await client.query('COMMIT');
+      return send(response, 200, { board: toBoard(board) });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   throw new HttpError(404, 'Route not found.');

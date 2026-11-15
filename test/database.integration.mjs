@@ -43,9 +43,12 @@ let liveDocument;
 try {
   const [output] = await once(server.stdout, 'data');
   const base = output.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-  async function request(path, { cookie, body, status = 200 } = {}) {
+  async function request(
+    path,
+    { cookie, body, method = body ? 'POST' : 'GET', status = 200 } = {},
+  ) {
     const response = await fetch(`${base}${path}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { 'content-type': 'application/json', ...(cookie && { cookie }) },
       ...(body && { body: JSON.stringify(body) }),
     });
@@ -85,12 +88,45 @@ try {
     body: { workspaceId, title: 'Integration board' },
   });
   await request(`/api/boards/${board.id}`, { cookie: viewer.cookie, status: 404 });
+  const rename = (cookie, title, status = 200) =>
+    request(`/api/boards/${board.id}`, { cookie, method: 'PATCH', body: { title }, status });
+  await rename(undefined, 'Forbidden', 401);
+  await rename(viewer.cookie, 'Forbidden', 404);
   await request(`/api/workspaces/${workspaceId}/members`, {
     cookie: owner.cookie,
     body: { email: viewer.user.email, role: 'viewer' },
   });
   const visible = await request(`/api/boards/${board.id}`, { cookie: viewer.cookie });
   assert.equal(visible.board.role, 'viewer');
+  await rename(viewer.cookie, 'Forbidden', 403);
+  await rename(owner.cookie, '  ', 400);
+  await rename(owner.cookie, 'x'.repeat(241), 400);
+  const { board: renamed } = await rename(owner.cookie, '  Updated board name  ');
+  assert.equal(renamed.id, board.id);
+  assert.equal(renamed.title, 'Updated board name');
+  const { board: sameTitle } = await rename(owner.cookie, renamed.title);
+  assert.equal(sameTitle.updatedAt, renamed.updatedAt);
+  const { boards } = await request(`/api/boards?workspaceId=${workspaceId}`, {
+    cookie: viewer.cookie,
+  });
+  assert.equal(boards.find((item) => item.id === board.id)?.title, renamed.title);
+  const events = await pool.query(
+    "SELECT actor_id FROM audit_events WHERE action = 'board.renamed' AND entity_id = $1",
+    [board.id],
+  );
+  assert.deepEqual(events.rows, [{ actor_id: owner.user.id }]);
+  for (const role of ['commenter', 'editor', 'viewer']) {
+    await request(`/api/workspaces/${workspaceId}/members`, {
+      cookie: owner.cookie,
+      body: { email: viewer.user.email, role },
+    });
+    if (role === 'commenter') await rename(viewer.cookie, 'Forbidden', 403);
+    if (role === 'editor') {
+      const { board: edited } = await rename(viewer.cookie, 'Named by an editor');
+      assert.equal(edited.title, 'Named by an editor');
+      assert.equal(edited.role, 'editor');
+    }
+  }
   await request('/api/boards', {
     cookie: viewer.cookie,
     status: 403,

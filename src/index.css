@@ -1781,6 +1781,21 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.board-title-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  text-align: left;
+}
+.board-title-button svg {
+  flex: none;
+  color: var(--muted);
+}
+.board-title-button:hover svg,
+.board-title-button:focus-visible svg {
+  color: var(--accent);
+}
 .board-name small {
   font-size: 10px;
   color: var(--muted);

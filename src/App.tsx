@@ -21,11 +21,13 @@ function App({
   title,
   workspaceId,
   role = 'editor',
+  onTitleChanged,
 }: {
   readOnly?: boolean;
   title?: string;
   workspaceId?: string;
   role?: string;
+  onTitleChanged?: (title: string) => void;
 }) {
   const { contextMenu, setContextMenu, isTemplatesOpen, setTemplatesOpen } = useCanvasStore();
 
@@ -39,7 +41,12 @@ function App({
       className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <BoardHeader readOnly={readOnly} title={title} workspaceId={workspaceId} />
+      <BoardHeader
+        readOnly={readOnly}
+        title={title}
+        workspaceId={workspaceId}
+        onTitleChanged={onTitleChanged}
+      />
       {!readOnly && <Toolbar />}
       <SyncStatus />
       {!readOnly && <SelectionMenu />}

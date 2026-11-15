@@ -41,7 +41,8 @@ export interface CanvasObject {
     | 'checkbox'
     | 'frame'
     | 'mindmap'
-    | 'kanban';
+    | 'kanban'
+    | 'image';
   x: number;
   y: number;
   width: number;
@@ -73,4 +74,5 @@ export interface CanvasObject {
   textColor?: string;
   mindMapNodes?: MindMapNode[];
   kanban?: KanbanData;
+  imageId?: string;
 }

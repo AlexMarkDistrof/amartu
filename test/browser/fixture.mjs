@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { test as base } from '@playwright/test';
+import { startTestScanner } from '../clamd-fixture.mjs';
 
 async function serveBuild() {
   const files = new Map(
@@ -39,6 +40,7 @@ export const test = base.extend({
 
       const web = await serveBuild();
       const children = [];
+      let scanner;
       async function start(entry, extraEnv) {
         const child = spawn(process.execPath, [entry], {
           env: { ...env, ...extraEnv },
@@ -56,6 +58,10 @@ export const test = base.extend({
       }
 
       try {
+        const scannerPort = process.env.AMARTU_TEST_CLAMD_PORT;
+        if (!scannerPort) scanner = await startTestScanner();
+        env.AMARTU_CLAMD_HOST = '127.0.0.1';
+        env.AMARTU_CLAMD_PORT = scannerPort || String(scanner.address().port);
         const origin = `http://127.0.0.1:${web.address().port}`;
         env.AMARTU_WEB_ORIGIN = origin;
         const [api, sync] = await Promise.all([
@@ -72,6 +78,7 @@ export const test = base.extend({
         });
       } finally {
         web.close();
+        scanner?.close();
         await Promise.all(
           children.map(async (child) => {
             if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;

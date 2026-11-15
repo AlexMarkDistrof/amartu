@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseBoardFile, serializeBoardFile } from '../src/lib/board-file.js';
+import {
+  parseBoardFile,
+  parseBoardFileContent,
+  serializeBoardFile,
+} from '../src/lib/board-file.js';
 
 const object = {
   id: 'note',
@@ -14,6 +18,25 @@ const object = {
   text: 'Привет',
 };
 const file = (objects) => JSON.stringify({ format: 'amartu', version: 1, objects });
+
+test('JSON carries only referenced raster attachments with allowed identifiers and types', () => {
+  const imageId = '12345678-abcd-4444-afed-0123456789bc';
+  const image = { ...object, type: 'image', imageId };
+  const raster = { type: 'image/png', data: 'AQID' };
+  const images = { [imageId]: raster };
+  const text = serializeBoardFile('demo', [image], images);
+  assert.deepEqual(parseBoardFileContent(text), { objects: [image], images });
+  assert.throws(() =>
+    parseBoardFile(file([{ ...image, imageId: 'https://example.test/picture.png' }])),
+  );
+  assert.throws(() => serializeBoardFile('demo', [object], images));
+  for (const asset of [
+    { ...raster, type: 'image/svg+xml' },
+    { ...raster, data: '%%%=' },
+  ]) {
+    assert.throws(() => serializeBoardFile('demo', [image], { [imageId]: asset }));
+  }
+});
 
 test('экспорт и импорт сохраняют legacy shape и стили пера', () => {
   const pen = {

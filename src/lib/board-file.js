@@ -2,6 +2,7 @@
 // #RU Проверяем файл целиком перед добавлением объектов в общий документ.
 import { validateMindMap } from './mind-map.js';
 import { validateKanban } from './kanban.js';
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, isImageId } from './image-formats.js';
 
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CONNECTOR_LABEL_LENGTH = 120;
@@ -19,6 +20,7 @@ const types = new Set([
   'frame',
   'mindmap',
   'kanban',
+  'image',
 ]);
 const numberFields = [
   'x',
@@ -107,6 +109,10 @@ export function validateBoardObject(value) {
   }
   if (value.type === 'mindmap') result.mindMapNodes = validateMindMap(value.mindMapNodes);
   if (value.type === 'kanban') result.kanban = validateKanban(value.kanban);
+  if (value.type === 'image') {
+    if (!isImageId(value.imageId)) throw new Error('Некорректная ссылка на изображение доски.');
+    result.imageId = value.imageId;
+  }
   for (const field of booleanFields) {
     if (value[field] === undefined) continue;
     if (typeof value[field] !== 'boolean') throw new Error(`Некорректное поле ${field}.`);
@@ -152,17 +158,57 @@ function validateBoardObjects(values) {
   return objects;
 }
 
-export function parseBoardFile(text) {
+function validateAssets(value, objects) {
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Некорректные изображения в файле доски.');
+  const ids = new Set(objects.map((object) => object.imageId).filter(Boolean));
+  const entries = Object.entries(value);
+  if (entries.length > 64) throw new Error('В файле больше 64 изображений.');
+  for (const [id, asset] of entries) {
+    if (
+      !ids.has(id) ||
+      !asset ||
+      !IMAGE_TYPES.includes(asset.type) ||
+      typeof asset.data !== 'string'
+    )
+      throw new Error('Некорректное изображение в файле доски.');
+    const { data } = asset;
+    const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+    if (
+      !data.length ||
+      data.length % 4 ||
+      (data.length * 3) / 4 - padding > MAX_IMAGE_BYTES ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+    )
+      throw new Error('Некорректные данные изображения в файле доски.');
+  }
+  return Object.fromEntries(entries.map(([id, { type, data }]) => [id, { type, data }]));
+}
+
+export function parseBoardFileContent(text) {
   checkFileSize(text);
   const data = JSON.parse(text);
   if (!data || data.format !== 'amartu' || data.version !== 1)
     throw new Error('Ожидается файл Amartu версии 1, до 10 000 объектов.');
-  return validateBoardObjects(data.objects);
+  const objects = validateBoardObjects(data.objects);
+  return { objects, images: validateAssets(data.images, objects) };
 }
 
-export function serializeBoardFile(boardId, objects) {
+export function parseBoardFile(text) {
+  return parseBoardFileContent(text).objects;
+}
+
+export function serializeBoardFile(boardId, objects, images) {
+  const validated = validateBoardObjects(objects);
   const text = JSON.stringify(
-    { format: 'amartu', version: 1, boardId, objects: validateBoardObjects(objects) },
+    {
+      format: 'amartu',
+      version: 1,
+      boardId,
+      objects: validated,
+      ...(images && { images: validateAssets(images, validated) }),
+    },
     null,
     2,
   );

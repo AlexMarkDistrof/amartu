@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
+import sharp from 'sharp';
 import { test } from './fixture.mjs';
 
 async function register(page, app, email, name) {
@@ -404,6 +405,194 @@ async function editText(page, x, y, text) {
   await editor.press('Enter');
   await expect(editor).toHaveCount(0);
 }
+
+test('upload and export a board image with signed, board-scoped access', async ({
+  page,
+  app,
+  browser,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `image-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Доска с фото');
+  const editorUrl = page.url();
+  const boardId = new URL(editorUrl).searchParams.get('board');
+  const boardPath = `${app.config.apiUrl}/api/boards/${boardId}`;
+  const imagesPath = `${boardPath}/images`;
+  const requestHeaders = { origin: app.origin, 'content-type': 'image/png' };
+  const image = await sharp({
+    create: { width: 120, height: 80, channels: 3, background: '#bd3f55' },
+  })
+    .withMetadata()
+    .png()
+    .toBuffer();
+  const upload = page.getByLabel('Файл изображения');
+
+  await upload.setInputFiles({
+    name: 'fake.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('not an image'),
+  });
+  await expect(
+    page
+      .getByRole('status')
+      .getByText('Файл не является корректным статическим PNG, JPEG или WebP.'),
+  ).toBeVisible();
+  expect(
+    (
+      await page.request.post(imagesPath, {
+        headers: requestHeaders,
+        data: Buffer.alloc(8 * 1024 * 1024 + 1),
+      })
+    ).status(),
+  ).toBe(413);
+  expect(
+    (
+      await page.request.post(imagesPath, {
+        headers: { ...requestHeaders, origin: 'https://other.example.test' },
+        data: image,
+      })
+    ).status(),
+  ).toBe(403);
+  expect(await exportObjects(page)).toHaveLength(0);
+
+  await upload.setInputFiles({ name: 'board-photo.png', mimeType: 'image/png', buffer: image });
+  await expect(page.getByRole('status').getByText('Изображение добавлено на доску.')).toBeVisible();
+  await expectSaved(page);
+  const [object] = await exportObjects(page);
+  expect(object).toMatchObject({ type: 'image', width: 120, height: 80 });
+  expect(object.imageId).toMatch(/^[\da-f-]{36}$/);
+  const assetPath = `${imagesPath}/${object.imageId}`;
+  expect((await page.request.get(assetPath)).status()).toBe(404);
+  const issued = await page.request.get(`${assetPath}/access`);
+  expect(issued.ok()).toBe(true);
+  const { expires, signature } = await issued.json();
+  const signed = `${assetPath}?expires=${expires}&signature=${signature}`;
+  const asset = await page.request.get(signed);
+  expect(asset.status()).toBe(200);
+  expect(asset.headers()).toMatchObject({
+    'content-type': 'image/png',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  expect((await sharp(await asset.body()).metadata()).exif).toBeUndefined();
+  expect((await page.request.get(`${assetPath}?expires=1&signature=${signature}`)).status()).toBe(
+    404,
+  );
+  expect(
+    (
+      await page.request.get(`${assetPath}?expires=${expires}&signature=${'A'.repeat(43)}`)
+    ).status(),
+  ).toBe(404);
+
+  const { board } = await (await page.request.get(boardPath)).json();
+  const readerContext = await browser.newContext();
+  try {
+    const reader = await readerContext.newPage();
+    const readerEmail = `image-reader-${suffix}@example.test`;
+    await register(reader, app, readerEmail, 'Читатель');
+    expect((await reader.request.get(signed)).status()).toBe(404);
+    const member = await page.request.post(
+      `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+      { headers: { origin: app.origin }, data: { email: readerEmail, role: 'viewer' } },
+    );
+    expect(member.ok()).toBe(true);
+    expect((await reader.request.get(signed)).status()).toBe(404);
+    expect((await reader.request.get(`${assetPath}/access`)).ok()).toBe(true);
+    expect(
+      (await reader.request.post(imagesPath, { headers: requestHeaders, data: image })).status(),
+    ).toBe(403);
+    await reader.goto(editorUrl);
+    await expect(reader.getByRole('button', { name: 'Добавить изображение' })).toHaveCount(0);
+    await expect
+      .poll(() =>
+        reader
+          .locator('.konvajs-content canvas')
+          .nth(1)
+          .evaluate((canvas) => [...canvas.getContext('2d').getImageData(640, 430, 1, 1).data]),
+      )
+      .toEqual([189, 63, 85, 255]);
+  } finally {
+    await readerContext.close();
+  }
+
+  const frame = {
+    id: 'image-frame',
+    type: 'frame',
+    x: object.x - 10,
+    y: object.y - 10,
+    width: 140,
+    height: 100,
+    color: '#ffffff',
+    text: 'Фото',
+    zIndex: 0,
+  };
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'frame.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects: [frame] })),
+  });
+  await expect(
+    page.getByRole('status').getByText('Добавлено объектов — 1.', { exact: false }),
+  ).toBeVisible();
+  const open = page.getByRole('button', { name: 'Экспорт изображения' });
+  const dialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  await open.click();
+  await dialog.getByLabel('Формат').selectOption('svg');
+  const svg = (await downloadImage(page, dialog, 'SVG')).toString('utf8');
+  expect(svg).toMatch(/<image[^>]+href="data:image\/png;base64,/);
+  expect(svg).not.toContain(assetPath);
+  await open.click();
+  const png = await downloadImage(page, dialog, 'PNG');
+  expect([
+    ...(await sharp(png)
+      .extract({ left: 70, top: 50, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer()),
+  ]).toEqual([189, 63, 85]);
+  await open.click();
+  await dialog.getByLabel('Формат').selectOption('pdf');
+  const pdfBytes = await downloadImage(page, dialog, 'PDF');
+  const pdf = pdfBytes.toString('latin1');
+  const stream = /\/Subtype \/Image \/Width 280 \/Height 200 .*? \/Length (\d+) >>\nstream\n/.exec(
+    pdf,
+  );
+  expect(stream).not.toBeNull();
+  const start = stream.index + stream[0].length;
+  const pixels = inflateSync(pdfBytes.subarray(start, start + Number(stream[1])));
+  const offset = (280 * 100 + 140) * 3;
+  expect([...pixels.subarray(offset, offset + 3)]).toEqual([189, 63, 85]);
+
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Экспорт доски в JSON' }).click();
+  const portable = await readFile(await (await pending).path());
+  expect(JSON.parse(portable).images[object.imageId]).toMatchObject({ type: 'image/png' });
+  const create = await page.request.post(`${app.config.apiUrl}/api/boards`, {
+    headers: { origin: app.origin },
+    data: { workspaceId: board.workspaceId, title: 'Копия фото' },
+  });
+  expect(create.status()).toBe(201);
+  const { board: target } = await create.json();
+  expect(
+    (
+      await page.request.get(
+        `${app.config.apiUrl}/api/boards/${target.id}/images/${object.imageId}/access`,
+      )
+    ).status(),
+  ).toBe(404);
+  const targetUrl = new URL(editorUrl);
+  targetUrl.searchParams.set('board', target.id);
+  await page.goto(targetUrl.href);
+  await expectSaved(page);
+  await page
+    .getByLabel('Импорт файла доски')
+    .setInputFiles({ name: 'portable.json', mimeType: 'application/json', buffer: portable });
+  await expect(
+    page.getByRole('status').getByText('Добавлено объектов — 2.', { exact: false }),
+  ).toBeVisible();
+  const copy = (await exportObjects(page)).find(({ type }) => type === 'image');
+  expect(copy.imageId).not.toBe(object.imageId);
+});
 
 test('export selected frames as separate lossless PDF pages in board order', async ({
   page,

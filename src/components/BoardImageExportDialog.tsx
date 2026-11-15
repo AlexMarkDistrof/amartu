@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import { exportBoardImage, exportFramesPdf, MAX_PDF_PAGES } from '../lib/board-image';
+import { syncConfig } from '../lib/config';
 import { boardObjects, getBoardRole } from '../lib/yjs';
 import { useCanvasStore } from '../stores/canvasStore';
 import { ModalDialog } from './ModalDialog';
@@ -50,6 +51,7 @@ export function BoardImageExportDialog({
         if (getBoardRole() === null) throw new Error('Доступ к доске закрыт.');
       };
       checkAccess();
+      const boardId = syncConfig.managed ? syncConfig.boardId : undefined;
       let blob: Blob;
       let fileTitle = title;
       let message = `${formatLabel} сохранён.`;
@@ -60,6 +62,7 @@ export function BoardImageExportDialog({
           orderedPdfIds,
           background === 'white' ? 'white' : 'original',
           checkAccess,
+          boardId,
         );
         blob = pdf.blob;
         message = `PDF сохранён. Страниц — ${pdf.count}.`;
@@ -70,6 +73,7 @@ export function BoardImageExportDialog({
           background,
           canvasColor: theme.canvas,
           scale,
+          boardId,
         });
         blob = image.blob;
         fileTitle = image.frameName || title;

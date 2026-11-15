@@ -9,6 +9,7 @@ import type { Path } from 'konva/lib/shapes/Path';
 import type { Rect } from 'konva/lib/shapes/Rect';
 import type { Text } from 'konva/lib/shapes/Text';
 import type { IRect } from 'konva/lib/types';
+import type { Image as RasterNode } from 'konva/lib/shapes/Image';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const XML = 'http://www.w3.org/XML/1998/namespace';
@@ -130,7 +131,7 @@ function drawText(text: Text, parent: SVGElement) {
   if (group.hasChildNodes()) parent.append(group);
 }
 
-function drawNode(node: Node, parent: SVGElement) {
+function drawNode(node: Node, parent: SVGElement, rasters: ReadonlyMap<CanvasImageSource, string>) {
   if (!node.visible() || node.opacity() === 0) return false;
   const matrix = numbers(node.getTransform().getMatrix());
   const group = element('g', {
@@ -142,9 +143,25 @@ function drawNode(node: Node, parent: SVGElement) {
     case 'Group':
     case 'Label':
       for (const child of (node as Group).getChildren()) {
-        if (drawNode(child, group)) hasShadow = true;
+        if (drawNode(child, group, rasters)) hasShadow = true;
       }
       break;
+    case 'Image': {
+      const raster = node as RasterNode;
+      const bitmap = raster.image();
+      const href = bitmap && rasters.get(bitmap);
+      if (!href || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(href))
+        throw new Error('Не удалось встроить изображение в SVG.');
+      group.append(
+        element('image', {
+          width: raster.width(),
+          height: raster.height(),
+          href,
+          preserveAspectRatio: 'none',
+        }),
+      );
+      break;
+    }
     case 'Rect':
     case 'Tag': {
       const rect = node as Rect | Tag;
@@ -191,7 +208,12 @@ function drawNode(node: Node, parent: SVGElement) {
   return hasShadow;
 }
 
-export function renderBoardSvg(scene: Group, bounds: IRect, background: string) {
+export function renderBoardSvg(
+  scene: Group,
+  bounds: IRect,
+  background: string,
+  rasters: ReadonlyMap<CanvasImageSource, string>,
+) {
   const { x, y, width, height } = bounds;
   const svg = element('svg', { width, height, viewBox: numbers([x, y, width, height]) });
   const defs = element('defs');
@@ -202,7 +224,7 @@ export function renderBoardSvg(scene: Group, bounds: IRect, background: string) 
   const content = element('g', { 'clip-path': 'url(#export-area)' });
   if (background !== 'transparent')
     content.append(element('rect', { x, y, width, height, fill: paint(background) }));
-  if (drawNode(scene, content)) {
+  if (drawNode(scene, content, rasters)) {
     const shadow = element('filter', {
       id: 'note-shadow',
       x: '-50%',

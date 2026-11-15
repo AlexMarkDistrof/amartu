@@ -36,6 +36,7 @@ import { useTheme } from './ThemeProvider';
 import { BoardObject } from './BoardObject';
 import { createMindMapObject } from '../lib/mind-map-object';
 import { mindMapBounds, MIND_MAP_ROOT } from '../lib/mind-map.js';
+import { syncConfig } from '../lib/config';
 
 const CURSOR_SYNC_INTERVAL = 50;
 const DRAG_THRESHOLD = 5;
@@ -486,6 +487,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       object.type !== 'arrow' &&
       object.type !== 'pen' &&
       object.type !== 'mindmap' &&
+      object.type !== 'image' &&
       previous?.id === id &&
       previous.type === event.pointerType &&
       event.timeStamp - previous.time < 450 &&
@@ -783,6 +785,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
               key={obj.id}
               object={obj}
               objects={objectsMap}
+              boardId={syncConfig.managed ? syncConfig.boardId : undefined}
               scale={scale}
               accent={selectedIds.includes(obj.id) ? theme.canvasAccent : undefined}
               editing={editingId === obj.id}
@@ -859,6 +862,11 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
               newBox.width < 20 || newBox.height < 20 ? oldBox : newBox
             }
             rotateEnabled={objectsMap.get(selectedIds[0])?.type !== 'frame'}
+            enabledAnchors={
+              objectsMap.get(selectedIds[0])?.type === 'image'
+                ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+                : undefined
+            }
             borderStroke={theme.canvasAccent}
             anchorStroke={theme.canvasAccent}
             anchorFill="#ffffff"

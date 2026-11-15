@@ -33,14 +33,18 @@ export interface BoardListItem extends Board {
   lastOpenedAt: string | null;
 }
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+export function apiUrl(path: string) {
   const base =
     window.__AMARTU_CONFIG__?.apiUrl ||
     __AMARTU_API_URL__ ||
     `${window.location.protocol}//${window.location.hostname}:4000`;
+  return `${base}${path}`;
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${base}${path}`, {
+    response = await fetch(apiUrl(path), {
       ...options,
       credentials: 'include',
       headers: {

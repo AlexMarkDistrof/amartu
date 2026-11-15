@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import sharp from 'sharp';
+import { startTestScanner } from './clamd-fixture.mjs';
 import { Y } from '../server/yjs.mjs';
 import { createRequire } from 'node:module';
 import { createBoardPersistence } from '../server/board-persistence.mjs';
@@ -31,6 +33,11 @@ const env = {
 const migration = spawn(process.execPath, ['server/migrate.mjs'], { env, stdio: 'inherit' });
 const [migrationCode] = await once(migration, 'exit');
 assert.equal(migrationCode, 0, 'Migrations must succeed');
+
+const scannerPort = process.env.AMARTU_TEST_CLAMD_PORT;
+const scanner = scannerPort ? undefined : await startTestScanner();
+env.AMARTU_CLAMD_HOST = '127.0.0.1';
+env.AMARTU_CLAMD_PORT = scannerPort || String(scanner.address().port);
 
 const pool = new pg.Pool({ connectionString });
 const server = spawn(process.execPath, ['server/api-server.mjs'], {
@@ -88,6 +95,40 @@ try {
     status: 201,
     body: { workspaceId, title: 'Integration board' },
   });
+
+  const imagePath = `/api/boards/${board.id}/images`;
+  const images = await Promise.all(
+    ['#a50000', '#00a500'].map((background) =>
+      sharp({ create: { width: 16, height: 12, channels: 3, background } })
+        .png()
+        .toBuffer(),
+    ),
+  );
+  await pool.query(
+    `INSERT INTO board_images (id, board_id, digest, signing_key, mime_type, width, height, pixels)
+     SELECT image_id, $1, decode(lpad(to_hex(n),64,'0'),'hex'), $3, 'image/png', 16, 12, $4
+     FROM unnest($2::uuid[]) WITH ORDINALITY AS seeds(image_id,n)`,
+    [board.id, Array.from({ length: 63 }, () => randomUUID()), Buffer.alloc(32), images[0]],
+  );
+  const uploadImage = (body) =>
+    fetch(`${base}${imagePath}`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, 'content-type': 'image/png' },
+      body,
+    });
+  const concurrentUploads = await Promise.all(images.map(uploadImage));
+  assert.deepEqual(concurrentUploads.map(({ status }) => status).sort(), [201, 409]);
+  const winner = concurrentUploads.findIndex(({ ok }) => ok);
+  const uploaded = await concurrentUploads[winner].json();
+  const repeated = await uploadImage(images[winner]);
+  assert.equal(repeated.status, 201);
+  assert.equal((await repeated.json()).id, uploaded.id);
+  const { expires, signature } = await request(`${imagePath}/${uploaded.id}/access`, {
+    cookie: owner.cookie,
+  });
+  const signedImage = `${base}${imagePath}/${uploaded.id}?expires=${expires}&signature=${signature}`;
+  assert.equal((await fetch(signedImage, { headers: { cookie: owner.cookie } })).status, 200);
+
   await request(`/api/boards/${board.id}`, { cookie: viewer.cookie, status: 404 });
   const coverPath = `/api/boards/${board.id}/cover`;
   await request(coverPath, { status: 401 });
@@ -480,6 +521,7 @@ try {
     });
   await archive(activeViewer.cookie, true, 403);
   await archive(owner.cookie, true);
+  assert.equal((await fetch(signedImage, { headers: { cookie: owner.cookie } })).status, 404);
   assert.equal((await archivedSocket)[0], 1008);
   await archive(owner.cookie, true);
   assert.equal(await listedBoard(owner.cookie), undefined);
@@ -526,17 +568,23 @@ try {
     `SELECT
         EXISTS (SELECT 1 FROM board_updates WHERE board_id = $1) AS updates,
         EXISTS (SELECT 1 FROM board_snapshots WHERE board_id = $1) AS snapshots,
-        EXISTS (SELECT 1 FROM comment_threads WHERE board_id = $1) AS comments`,
+        EXISTS (SELECT 1 FROM comment_threads WHERE board_id = $1) AS comments,
+        EXISTS (SELECT 1 FROM board_images WHERE board_id = $1) AS images`,
     [board.id],
   );
-  assert.deepEqual(remains.rows[0], { updates: false, snapshots: false, comments: false });
+  assert.deepEqual(remains.rows[0], {
+    updates: false,
+    snapshots: false,
+    comments: false,
+    images: false,
+  });
   await request('/api/boards', {
     cookie: owner.cookie,
     status: 409,
     body: { id: board.id, workspaceId, title: 'Tombstone' },
   });
   console.log(
-    'PASS PostgreSQL migrations, sessions, workspace roles, last-owner protection and Yjs recovery',
+    'PASS PostgreSQL migrations, sessions, workspace roles, image quotas, last-owner protection and Yjs recovery',
   );
 } finally {
   for (const { provider, document } of liveConnections) {
@@ -545,6 +593,7 @@ try {
   }
   syncServer?.kill();
   server.kill();
+  scanner?.close();
   // #ENG Remove only records created by this run.
   // #RU Удаляем только записи, созданные этим запуском.
   if (workspaceId)

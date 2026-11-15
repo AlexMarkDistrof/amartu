@@ -8,6 +8,7 @@ import {
   Pencil,
   Keyboard,
   ImageDown,
+  ImagePlus,
 } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { syncConfig } from '../lib/config';
@@ -20,7 +21,19 @@ import {
   boardObjects,
   putBoardObject,
 } from '../lib/yjs';
-import { MAX_BOARD_FILE_BYTES, parseBoardFile, serializeBoardFile } from '../lib/board-file.js';
+import {
+  MAX_BOARD_FILE_BYTES,
+  parseBoardFileContent,
+  serializeBoardFile,
+  type BoardFileImages,
+} from '../lib/board-file.js';
+import {
+  fetchBoardImage,
+  getImageAccess,
+  imageDataUrl,
+  uploadBoardImage,
+} from '../lib/board-assets';
+import { IMAGE_TYPES } from '../lib/image-formats.js';
 import { generateUUID } from '../utils/uuid';
 import { useCanvasStore } from '../stores/canvasStore';
 import { BoardHistory } from './BoardHistory';
@@ -53,9 +66,11 @@ export function BoardHeader({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [imageExportOpen, setImageExportOpen] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
   const shortcuts = useBoardShortcuts();
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -83,10 +98,28 @@ export function BoardHeader({
     return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
-  const exportBoard = () => {
+  const exportBoard = async () => {
     if (getBoardRole() === null) return;
     try {
-      const contents = serializeBoardFile(boardId, boardObjects());
+      const objects = boardObjects();
+      let contents = serializeBoardFile(boardId, objects);
+      const ids = new Set(
+        objects.flatMap(({ imageId, type }) => (type === 'image' && imageId ? [imageId] : [])),
+      );
+      if (ids.size) {
+        const images: BoardFileImages = {};
+        let byteLength = new TextEncoder().encode(contents).length;
+        for (const id of ids) {
+          const image = await fetchBoardImage(boardId, id);
+          byteLength += Math.ceil(image.size / 3) * 4;
+          if (byteLength > MAX_BOARD_FILE_BYTES)
+            throw new Error('Доска с изображениями превышает лимит JSON в 10 МиБ.');
+          const data = await imageDataUrl(image);
+          images[id] = { type: image.type, data: data.slice(data.indexOf(',') + 1) };
+        }
+        contents = serializeBoardFile(boardId, objects, images);
+      }
+      if (getBoardRole() === null) return;
       const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
@@ -104,7 +137,23 @@ export function BoardHeader({
     if (!file || readOnly) return;
     try {
       if (file.size > MAX_BOARD_FILE_BYTES) throw new Error('Максимальный размер файла — 10 МБ.');
-      const objects = parseBoardFile(await file.text());
+      const { objects, images } = parseBoardFileContent(await file.text());
+      const imageIds = new Map<string, string>();
+      for (const object of objects) {
+        const id = object.type === 'image' ? object.imageId : undefined;
+        if (!id || imageIds.has(id)) continue;
+        if (!syncConfig.managed)
+          throw new Error('Изображения можно импортировать на доску пространства.');
+        const asset = images[id];
+        if (asset) {
+          const bytes = Uint8Array.from(atob(asset.data), (char) => char.charCodeAt(0));
+          const uploaded = await uploadBoardImage(boardId, new Blob([bytes], { type: asset.type }));
+          imageIds.set(id, uploaded.id);
+        } else {
+          await getImageAccess(boardId, id);
+          imageIds.set(id, id);
+        }
+      }
       const role = getBoardRole();
       if (role !== undefined && role !== 'owner' && role !== 'editor')
         throw new Error('Для импорта нужны права редактирования доски.');
@@ -118,6 +167,7 @@ export function BoardHeader({
             ...value,
             id: importedIds.get(object.id)!,
             zIndex: nextZ++,
+            ...(value.imageId && { imageId: imageIds.get(value.imageId) }),
             ...(startObjectId &&
               importedIds.has(startObjectId) && { startObjectId: importedIds.get(startObjectId) }),
             ...(endObjectId &&
@@ -135,6 +185,56 @@ export function BoardHeader({
       input.value = '';
     }
   };
+
+  async function addImage(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file || readOnly || imageUploading) return;
+    setImageUploading(true);
+    setMessage('Загружаем и проверяем изображение…');
+    try {
+      const image = await uploadBoardImage(boardId, file);
+      const role = getBoardRole();
+      if (role !== undefined && role !== 'owner' && role !== 'editor')
+        throw new Error('Для загрузки нужны права редактирования доски.');
+      const { scale, stagePos, setTool, select, setEditingId } = useCanvasStore.getState();
+      const factor = Math.min(
+        1,
+        480 / image.width,
+        360 / image.height,
+        (window.innerWidth * 0.75) / scale / image.width,
+        (window.innerHeight * 0.65) / scale / image.height,
+      );
+      const width = image.width * factor;
+      const height = image.height * factor;
+      const id = generateUUID();
+      let zIndex = 0;
+      for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex + 1);
+      undoManager.stopCapturing();
+      ydoc.transact(() =>
+        putBoardObject({
+          id,
+          type: 'image',
+          imageId: image.id,
+          color: '#e2e8f0',
+          width,
+          height,
+          zIndex,
+          x: (window.innerWidth / 2 - stagePos.x) / scale - width / 2,
+          y: (window.innerHeight / 2 - stagePos.y) / scale - height / 2,
+        }),
+      );
+      undoManager.stopCapturing();
+      setEditingId(null);
+      setTool('select');
+      select([id]);
+      setMessage('Изображение добавлено на доску.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Не удалось загрузить изображение.');
+    } finally {
+      input.value = '';
+      setImageUploading(false);
+    }
+  }
 
   const copyBoardLink = async () => {
     const boardUrl = new URL(window.location.href);
@@ -262,6 +362,28 @@ export function BoardHeader({
             setMessage(notice);
           }}
         />
+      )}
+      {syncConfig.managed && !readOnly && (
+        <>
+          <input
+            ref={imageInput}
+            type="file"
+            accept={IMAGE_TYPES.join(',')}
+            className="hidden"
+            aria-label="Файл изображения"
+            onChange={(event) => void addImage(event.currentTarget)}
+          />
+          <button
+            type="button"
+            onClick={() => imageInput.current?.click()}
+            disabled={imageUploading}
+            aria-label="Добавить изображение"
+            title="Добавить PNG, JPEG или WebP"
+            className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 disabled:opacity-50"
+          >
+            <ImagePlus size={17} aria-hidden="true" />
+          </button>
+        </>
       )}
       {!readOnly && (
         <button

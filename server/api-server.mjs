@@ -20,6 +20,7 @@ import { getCurrentUser } from './session-user.mjs';
 import { HttpError } from './http-error.mjs';
 import { handleBoardFeatures } from './board-features.mjs';
 import { discardBoardCover, getBoardCover } from './board-cover.mjs';
+import { handleBoardImages } from './board-images.mjs';
 
 const host = process.env.AMARTU_API_HOST || '127.0.0.1';
 const port = Number(process.env.AMARTU_API_PORT || 4000);
@@ -143,6 +144,7 @@ async function route(request, response) {
 
   const url = new URL(request.url, `http://${request.headers.host}`);
   const path = url.pathname;
+  if (await handleBoardImages(request, response, url, { send, assertTrustedOrigin })) return;
   if (await handleBoardFeatures(request, response, url, { readJson, send, assertTrustedOrigin }))
     return;
   if (request.method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {

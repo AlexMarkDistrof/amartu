@@ -6,6 +6,7 @@ import type { CanvasObject } from '../types';
 import { objectTextColor } from '../lib/board-appearance';
 import { MindMapFigure } from './MindMapFigure';
 import { KanbanFigure } from './KanbanFigure';
+import { BoardImageFigure } from './BoardImageFigure';
 
 export function BoardObject({
   object: obj,
@@ -16,6 +17,7 @@ export function BoardObject({
   onTransformEnd,
   mindMapBranch,
   onMindMapBranchClick,
+  boardId,
 }: {
   object: CanvasObject;
   objects: Pick<ReadonlyMap<string, CanvasObject>, 'get'>;
@@ -25,8 +27,28 @@ export function BoardObject({
   onTransformEnd?: (event: KonvaEventObject<Event>) => void;
   mindMapBranch?: string;
   onMindMapBranchClick?: (id: string) => void;
+  boardId?: string;
 }) {
   const isSelected = Boolean(accent);
+  if (obj.type === 'image') {
+    return (
+      <Group
+        id={obj.id}
+        x={obj.x}
+        y={obj.y}
+        rotation={obj.rotation}
+        onTransformEnd={onTransformEnd}
+      >
+        <BoardImageFigure
+          width={obj.width}
+          height={obj.height}
+          imageId={obj.imageId}
+          boardId={boardId}
+          accent={accent}
+        />
+      </Group>
+    );
+  }
   if (obj.type === 'kanban') return <KanbanFigure object={obj} accent={accent} />;
   if (obj.type === 'mindmap')
     return (

@@ -1,5 +1,6 @@
 import type { Group as GroupNode } from 'konva/lib/Group';
 import type { Layer as LayerNode } from 'konva/lib/Layer';
+import type { Image as RasterNode } from 'konva/lib/shapes/Image';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Group, Layer, Stage } from 'react-konva';
@@ -8,6 +9,7 @@ import type { CanvasObject } from '../types';
 import { validateBoardObject } from './board-file.js';
 import { renderBoardSvg } from './board-svg';
 import { compressPagePixels, writeFramePdf, type FramePdfPage } from './frame-pdf';
+import { fetchBoardImage, imageDataUrl } from './board-assets';
 
 const BOARD_MARGIN = 24;
 const MAX_OBJECTS = 2000;
@@ -21,6 +23,7 @@ export const MAX_PDF_PAGES = 24;
 const MAX_PDF_PAGE_PIXELS = 10_000_000;
 const MAX_PDF_PIXELS = 64_000_000;
 const MAX_PDF_BYTES = 48 * 1024 * 1024;
+const MAX_SVG_RASTER_BYTES = 16 * 1024 * 1024;
 const CONTENT_ERROR = 'На доске слишком много объектов или деталей для экспорта изображения.';
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -30,6 +33,7 @@ type ImageOptions = {
   background: 'original' | 'white' | 'transparent';
   canvasColor: string;
   scale: 1 | 2;
+  boardId?: string;
 };
 
 function colorParser() {
@@ -208,10 +212,10 @@ function findFrame(byId: ReadonlyMap<string, CanvasObject>, frameId: string) {
   return frame;
 }
 
-function captureScene<T>(
+async function captureScene<T>(
   { renderOrder, byId }: ReturnType<typeof prepareScene>,
   frame: CanvasObject | undefined,
-  capture: (layer: LayerNode, scene: GroupNode) => T,
+  capture: (layer: LayerNode, scene: GroupNode) => T | Promise<T>,
 ) {
   const drawable = renderOrder.filter((object) => object !== frame);
   const refs: { layer?: LayerNode; scene?: GroupNode } = {};
@@ -247,9 +251,48 @@ function captureScene<T>(
       if (node.opacity() === 0) node.hide();
     }
     if (frame) filterFrame(scene, layer, drawable, frame);
-    return capture(layer, scene);
+    return await capture(layer, scene);
   } finally {
     root.unmount();
+  }
+}
+
+async function withRasters<T>(
+  scene: GroupNode,
+  objects: ReadonlyMap<string, CanvasObject>,
+  boardId: string | undefined,
+  embed: boolean,
+  render: (rasters: ReadonlyMap<CanvasImageSource, string>) => T | Promise<T>,
+) {
+  const bitmaps = new Map<string, ImageBitmap>();
+  const rasters = new Map<CanvasImageSource, string>();
+  let embeddedBytes = 0;
+  try {
+    for (const node of scene.getChildren()) {
+      if (!node.visible()) continue;
+      const object = objects.get(node.id());
+      if (object?.type !== 'image') continue;
+      if (!boardId || !object.imageId) throw new Error('Изображение недоступно на этой доске.');
+      let bitmap = bitmaps.get(object.imageId);
+      if (!bitmap) {
+        const blob = await fetchBoardImage(boardId, object.imageId);
+        bitmap = await createImageBitmap(blob);
+        bitmaps.set(object.imageId, bitmap);
+        if (embed) rasters.set(bitmap, await imageDataUrl(blob));
+      }
+      if (embed) {
+        embeddedBytes += rasters.get(bitmap)!.length;
+        if (embeddedBytes > MAX_SVG_RASTER_BYTES)
+          throw new Error(
+            'Изображения в SVG превышают лимит. Выберите меньший фрейм или формат PNG.',
+          );
+      }
+      (node as GroupNode).findOne<RasterNode>('.board-raster-image')?.image(bitmap);
+      (node as GroupNode).findOne('.board-image-placeholder')?.hide();
+    }
+    return await render(rasters);
+  } finally {
+    for (const bitmap of bitmaps.values()) bitmap.close();
   }
 }
 
@@ -261,16 +304,22 @@ export async function exportBoardImage(objects: CanvasObject[], options: ImageOp
       ? (frame?.color ?? prepared.parseColor(options.canvasColor, '#ffffff'))
       : options.background;
   await document.fonts.ready;
-  const { dimensions, blob } = captureScene(prepared, frame, (layer, scene) => {
+  const { dimensions, blob } = await captureScene(prepared, frame, async (layer, scene) => {
     const bounds = imageBounds(layer, frame);
     const dimensions = imageDimensions(bounds, options);
-    const blob =
-      options.format === 'svg'
-        ? renderBoardSvg(scene, bounds, background)
-        : encodePng(renderRaster(layer, scene, bounds, options.scale, background));
+    const blob = await withRasters(
+      scene,
+      prepared.byId,
+      options.boardId,
+      options.format === 'svg',
+      (rasters) =>
+        options.format === 'svg'
+          ? renderBoardSvg(scene, bounds, background, rasters)
+          : encodePng(renderRaster(layer, scene, bounds, options.scale, background)),
+    );
     return { dimensions, blob };
   });
-  return { ...dimensions, blob: await blob, frameName: frame?.text || (frame && 'Фрейм') };
+  return { ...dimensions, blob, frameName: frame?.text || (frame && 'Фрейм') };
 }
 
 function fitsPdfPage(width: number, height: number) {
@@ -282,6 +331,7 @@ export async function exportFramesPdf(
   frameIds: string[],
   background: 'original' | 'white',
   checkAccess: () => void,
+  boardId?: string,
 ) {
   if (!frameIds.length) throw new Error('Выберите фреймы для PDF.');
   if (frameIds.length > MAX_PDF_PAGES)
@@ -318,13 +368,15 @@ export async function exportFramesPdf(
     const scale = fitsPdfPage(highWidth, highHeight) && extraPixels <= remainingPixels ? 2 : 1;
     if (scale === 2) remainingPixels -= extraPixels;
 
-    const canvas = captureScene(prepared, frame, (layer, scene) =>
-      renderRaster(
-        layer,
-        scene,
-        imageBounds(layer, frame),
-        scale,
-        background === 'original' ? frame.color : '#ffffff',
+    const canvas = await captureScene(prepared, frame, (layer, scene) =>
+      withRasters(scene, prepared.byId, boardId, false, () =>
+        renderRaster(
+          layer,
+          scene,
+          imageBounds(layer, frame),
+          scale,
+          background === 'original' ? frame.color : '#ffffff',
+        ),
       ),
     );
     const { width: pixelWidth, height: pixelHeight } = canvas;

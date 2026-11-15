@@ -15,5 +15,18 @@ services:
       timeout: 3s
       retries: 10
 
+  clamav:
+    image: clamav/clamav:1.4.6@sha256:cbc30de94b6e9b33ac14136ff45306cee02a1f9ae522394a3cc5b9215d1affe9
+    profiles: [images]
+    user: clamav
+    entrypoint: /init-unprivileged
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - amartu-clamav:/var/lib/clamav
+
 volumes:
   amartu-postgres:
+  amartu-clamav:

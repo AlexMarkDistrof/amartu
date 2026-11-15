@@ -8,9 +8,11 @@ import { BoardObject } from './BoardObject';
 export function CanvasPreview({
   objects,
   onMindMapBranchClick,
+  boardId,
 }: {
   objects: CanvasObject[];
   onMindMapBranchClick?: (id: string) => void;
+  boardId?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -64,6 +66,7 @@ export function CanvasPreview({
                 key={object.id}
                 object={object}
                 objects={byId}
+                boardId={boardId}
                 onMindMapBranchClick={onMindMapBranchClick}
               />
             ))}
@@ -107,7 +110,7 @@ export function BoardCover({ boardId, updatedAt }: { boardId: string; updatedAt?
 
   return (
     <div ref={container} className="board-thumbnail" aria-hidden="true">
-      {objects.length > 0 && <CanvasPreview objects={objects} />}
+      {objects.length > 0 && <CanvasPreview objects={objects} boardId={boardId} />}
     </div>
   );
 }

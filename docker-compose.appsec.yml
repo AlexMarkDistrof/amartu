@@ -1,0 +1,106 @@
+name: amartu-appsec
+
+x-app: &app
+  image: amartu-appsec:local
+  build:
+    context: .
+    dockerfile: Dockerfile.appsec
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &backend-env
+    NODE_ENV: development
+    DATABASE_URL: postgres://amartu_lab:${AMARTU_APPSEC_DB_PASSWORD:?run npm run appsec:init}@postgres:5432/amartu_lab
+    AMARTU_WEB_ORIGIN: http://127.0.0.1:3001
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e
+    environment:
+      POSTGRES_DB: amartu_lab
+      POSTGRES_USER: amartu_lab
+      POSTGRES_PASSWORD: ${AMARTU_APPSEC_DB_PASSWORD:?run npm run appsec:init}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U amartu_lab -d amartu_lab]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    command: [node, server/migrate.mjs]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: [node, server/api-server.mjs]
+    environment:
+      <<: *backend-env
+      AMARTU_API_HOST: 0.0.0.0
+    ports:
+      - '127.0.0.1:4001:4000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: &http-health
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4000/ready').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  sync:
+    <<: *app
+    command: [node, server/sync-server.mjs]
+    environment:
+      <<: *backend-env
+      AMARTU_WS_HOST: 0.0.0.0
+    ports:
+      - '127.0.0.1:1235:1234'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *http-health
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:1234/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+
+  web:
+    <<: *app
+    environment:
+      NODE_ENV: development
+      AMARTU_APPSEC_WEB_HOST: 0.0.0.0
+    ports:
+      - '127.0.0.1:3001:3001'
+    depends_on:
+      api:
+        condition: service_healthy
+      sync:
+        condition: service_healthy
+    healthcheck:
+      <<: *http-health
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3001/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+
+volumes:
+  postgres:

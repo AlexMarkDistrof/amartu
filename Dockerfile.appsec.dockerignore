@@ -1,0 +1,15 @@
+**
+!Dockerfile.appsec
+!package.json
+!package-lock.json
+!dev.mjs
+!postcss.config.js
+!tailwind.config.js
+!public/
+!public/index.html
+!src/
+!src/**
+!server/
+!server/**
+!scripts/
+!scripts/serve-appsec.mjs

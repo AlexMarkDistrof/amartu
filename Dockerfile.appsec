@@ -1,0 +1,22 @@
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:e9f565d332859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY dev.mjs postcss.config.js tailwind.config.js ./
+COPY public/index.html ./public/index.html
+COPY src ./src
+COPY server/env.mjs ./server/env.mjs
+RUN AMARTU_API_URL=http://127.0.0.1:4001 AMARTU_WS_URL=ws://127.0.0.1:1235 DATABASE_URL=build-only npm run build \
+    && npm prune --omit=dev
+
+FROM ${NODE_IMAGE}
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/public/index.html /app/public/bundle.js /app/public/bundle.css ./public/
+COPY server ./server
+COPY src/lib ./src/lib
+COPY scripts/serve-appsec.mjs ./scripts/serve-appsec.mjs
+USER node
+ENV NODE_ENV=development
+CMD ["node", "scripts/serve-appsec.mjs"]

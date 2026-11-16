@@ -12,6 +12,7 @@
     "dev:js": "node dev.mjs",
     "sync-server": "node server/sync-server.mjs",
     "api-server": "node server/api-server.mjs",
+    "appsec:init": "node scripts/init-appsec.mjs",
     "migrate": "node server/migrate.mjs",
     "build": "tailwindcss -i ./src/index.css -o ./public/bundle.css --minify && node dev.mjs --build",
     "test": "node --test test/*.test.mjs",

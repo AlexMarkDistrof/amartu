@@ -50,7 +50,7 @@ import {
 import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
 import { BoardImageExportDialog } from './BoardImageExportDialog';
 import { TableImportDialog } from './TableImportDialog';
-import { tableSize } from '../lib/board-table.js';
+import { emptyTable, tableSize } from '../lib/board-table.js';
 import type { TableData } from '../types';
 
 export function BoardHeader({
@@ -241,10 +241,10 @@ export function BoardHeader({
     }
   }
 
-  function addTable(table: TableData) {
+  function addTable(table: TableData, open = false) {
     const role = getBoardRole();
     if (readOnly || (role !== undefined && role !== 'owner' && role !== 'editor'))
-      throw new Error('Для импорта таблицы нужны права редактирования доски.');
+      throw new Error('Для добавления таблицы нужны права редактирования доски.');
     const { scale, stagePos, select, setTool, setEditingId } = useCanvasStore.getState();
     const { width, height } = tableSize(table);
     const id = generateUUID();
@@ -265,11 +265,19 @@ export function BoardHeader({
       }),
     );
     undoManager.stopCapturing();
-    setEditingId(null);
     setTool('select');
     select([id]);
     setTableImportOpen(false);
+    setEditingId(open ? id : null);
     setMessage('Таблица добавлена на доску.');
+  }
+
+  function createEmptyTable() {
+    try {
+      addTable(emptyTable(), true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Не удалось создать таблицу.');
+    }
   }
 
   const copyBoardLink = async () => {
@@ -334,6 +342,7 @@ export function BoardHeader({
           actions={[
             { label: 'Переименовать', run: () => setRenameOpen(true) },
             { label: 'Импорт таблицы', run: () => setTableImportOpen(true) },
+            { label: 'Создать пустую таблицу', run: createEmptyTable },
             { label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) },
           ]}
         />
@@ -438,7 +447,7 @@ export function BoardHeader({
           type="button"
           aria-haspopup="dialog"
           aria-label="Импорт таблицы"
-          title="Импорт CSV или XLSX"
+          title="Импорт или создание таблицы"
           onClick={() => setTableImportOpen(true)}
           className={`rounded-lg p-2 text-gray-500 hover:bg-gray-100 ${canRename ? 'max-[900px]:hidden' : ''}`}
         >
@@ -446,7 +455,11 @@ export function BoardHeader({
         </button>
       )}
       {tableImportOpen && !readOnly && (
-        <TableImportDialog onClose={() => setTableImportOpen(false)} onImported={addTable} />
+        <TableImportDialog
+          onClose={() => setTableImportOpen(false)}
+          onImported={addTable}
+          onCreate={createEmptyTable}
+        />
       )}
       {readOnly && <span className="text-xs text-gray-500">Просмотр</span>}
       <button

@@ -10,9 +10,11 @@ type Source =
 export function TableImportDialog({
   onClose,
   onImported,
+  onCreate,
 }: {
   onClose: () => void;
   onImported: (table: TableData) => void;
+  onCreate: () => void;
 }) {
   const id = useId();
   const [source, setSource] = useState<Source>();
@@ -122,13 +124,23 @@ export function TableImportDialog({
             {error}
           </p>
         )}
-        <footer className="gap-2">
-          <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
-            Отмена
+        <footer className="flex-wrap gap-2">
+          <button
+            type="button"
+            className="button-secondary mr-auto"
+            onClick={onCreate}
+            disabled={busy}
+          >
+            Создать пустую таблицу
           </button>
-          <button type="submit" className="button-primary" disabled={busy || !source}>
-            {busy ? 'Читаем файл…' : 'Добавить на доску'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
+              Отмена
+            </button>
+            <button type="submit" className="button-primary" disabled={busy || !source}>
+              {busy ? 'Читаем файл…' : 'Добавить на доску'}
+            </button>
+          </div>
         </footer>
       </form>
     </ModalDialog>

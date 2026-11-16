@@ -17,7 +17,29 @@ export function validateTableDimensions(rows: number, columns: number): void;
 export function validateCell(value: unknown): string;
 export function validateTable(value: unknown): TableData;
 export function makeTable(title: string, rows: string[][]): TableData;
+export function emptyTable(): TableData;
 export function tableSize(table: TableData): { width: number; height: number };
 export function writeTable(map: Y.Map<unknown>, table: TableData): void;
-export function readTable(map: Y.Map<unknown>): TableData;
+export type TableAxis = 'row' | 'column';
+export type TableStructureAction =
+  | { kind: 'insert'; axis: TableAxis; target: string; side: 'before' | 'after'; id: string }
+  | { kind: 'remove'; axis: TableAxis; target: string }
+  | { kind: 'sort'; column: string; direction: 'ascending' | 'descending'; keepHeader: boolean };
+type AxisRecord = { id: string; age: number; rank: number; fallback: boolean };
+export type TableLayout = {
+  row: AxisRecord[];
+  column: AxisRecord[];
+  overflow: Record<TableAxis, number>;
+  age: number;
+};
+export function tableLayout(map: Y.Map<unknown>): TableLayout;
+export function readTable(map: Y.Map<unknown>, layout?: TableLayout): TableData;
+export function changeTableCell(
+  map: Y.Map<unknown>,
+  rowId: string,
+  columnId: string,
+  initial: string,
+  text: string,
+): void;
+export function changeTableStructure(map: Y.Map<unknown>, action: TableStructureAction): void;
 export function projectTable(object: CanvasObject, tables: Y.Map<Y.Map<unknown>>): CanvasObject;

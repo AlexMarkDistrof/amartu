@@ -17,7 +17,7 @@ export function moveSelection(anchorId, selectedIds, objects, projectedObjects) 
   return { movingIds, detachArrow: selection.length === 1 };
 }
 
-export function moveObjects(gesture, objects, { x, y }) {
+export function moveObjects(gesture, objects, { x, y }, geometry = objects) {
   const updates = new Map();
   if (!x && !y) return updates;
   for (const id of gesture.movingIds) {
@@ -25,7 +25,7 @@ export function moveObjects(gesture, objects, { x, y }) {
     if (!object || object.isLocked) continue;
     const moved = { ...object, x: object.x + x, y: object.y + y };
     if (gesture.detachArrow && object.type === 'arrow') {
-      moved.points = connectorPoints(object, objects);
+      moved.points = connectorPoints(object, geometry);
       delete moved.startObjectId;
       delete moved.endObjectId;
     }

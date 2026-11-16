@@ -466,6 +466,12 @@ test('import CSV as a collaborative table and show readers a read-only grid', as
       });
     }).toPass({ timeout: 12000 });
     await expect(tableDialog(peer).getByRole('button', { name: 'Изменить B2' })).toHaveCount(0);
+    await expect(
+      tableDialog(peer).getByRole('button', { name: 'Действия со столбцом B' }),
+    ).toHaveCount(0);
+    await expect(
+      tableDialog(peer).getByRole('button', { name: 'Действия со строкой 2' }),
+    ).toHaveCount(0);
     await tableDialog(peer).getByRole('button', { name: 'Закрыть таблицу' }).click();
 
     await grant('editor');
@@ -488,6 +494,13 @@ test('import CSV as a collaborative table and show readers a read-only grid', as
       await expect(dialog.getByRole('button', { name: 'Изменить B2' })).toHaveText('52');
       await expect(dialog.getByRole('button', { name: 'Изменить C2' })).toHaveText('Проверено');
     }
+    await peerEditor.getByRole('button', { name: 'Изменить C2' }).click();
+    await peerEditor.getByLabel('Ячейка C2').fill('Обновлено');
+    await ownerEditor.getByRole('button', { name: 'Действия со строкой 2', exact: true }).click();
+    await ownerEditor.getByRole('button', { name: 'Вставить выше', exact: true }).click();
+    await expect(peerEditor.getByLabel('Ячейка C3')).toHaveValue('Обновлено');
+    await peerEditor.getByRole('button', { name: 'Сохранить ячейку' }).click();
+    await expect(ownerEditor.getByRole('button', { name: 'Изменить C3' })).toHaveText('Обновлено');
     await page.screenshot({ path: test.info().outputPath('table-editor.png') });
   } finally {
     await peerContext.close();
@@ -498,15 +511,105 @@ test('import CSV as a collaborative table and show readers a read-only grid', as
   await page.reload();
   await expectSaved(page);
   const [persisted] = await exportObjects(page);
-  expect(persisted.table.rows[1]).toEqual(['Тест', '52', 'Проверено']);
+  expect(persisted.table.rows[1]).toEqual(['', '', '']);
+  expect(persisted.table.rows[2]).toEqual(['Тест', '52', 'Обновлено']);
   const cover = await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}/cover`);
   expect((await cover.json()).objects[0].table.rows).toHaveLength(8);
   await page.getByRole('button', { name: 'Экспорт изображения' }).click();
   const exportDialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
   await exportDialog.getByLabel('Формат').selectOption('svg');
   const svg = (await downloadImage(page, exportDialog, 'SVG')).toString('utf8');
-  expect(svg).toContain('Проверено');
+  expect(svg).toContain('Обновлено');
   expect(svg).not.toContain('Только в таблице');
+});
+
+test('create a blank table, add and remove axes, sort whole rows, and undo changes', async ({
+  page,
+  app,
+}) => {
+  const suffix = randomUUID();
+  await register(page, app, `empty-table-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Чистый лист');
+  await page.getByRole('button', { name: 'Импорт таблицы' }).click();
+  await page
+    .getByRole('dialog', { name: 'Импорт таблицы' })
+    .getByRole('button', { name: 'Создать пустую таблицу' })
+    .click();
+  const table = page.getByRole('dialog', { name: 'Таблица', exact: true });
+  const row = (index) =>
+    table.getByRole('button', { name: `Действия со строкой ${index}`, exact: true });
+  const column = (label) =>
+    table.getByRole('button', { name: `Действия со столбцом ${label}`, exact: true });
+  const cell = (address) => table.getByRole('button', { name: `Изменить ${address}`, exact: true });
+  const action = (name) => table.getByRole('button', { name, exact: true });
+  const undo = () => action('Отменить действие на доске').click();
+  const redo = () => action('Повторить действие на доске').click();
+  const set = async (address, value) => {
+    await cell(address).click();
+    await table.getByLabel(`Ячейка ${address}`, { exact: true }).fill(value);
+    await action('Сохранить ячейку').click();
+  };
+
+  await expect(cell('C3')).toHaveText('');
+  await set('A1', 'Название');
+  await set('B1', 'Цена');
+  await set('A2', 'Бета');
+  await set('B2', '1,20');
+  await set('A3', 'Альфа');
+  await set('B3', '1,10');
+  await column('B').click();
+  await table.getByLabel('Сохранить первую строку').check();
+  await action('По возрастанию').click();
+  await expect(cell('A1')).toHaveText('Название');
+  await expect(cell('A2')).toHaveText('Альфа');
+  await expect(cell('B3')).toHaveText('1,20');
+  await action('По убыванию').click();
+  await expect(cell('A2')).toHaveText('Бета');
+  await undo();
+  await expect(cell('A2')).toHaveText('Альфа');
+  await redo();
+  await expect(cell('A2')).toHaveText('Бета');
+
+  await row(2).click();
+  await action('Вставить выше').click();
+  await expect(cell('A2')).toHaveText('');
+  await expect(cell('A3')).toHaveText('Бета');
+  await action('Удалить строку').click();
+  await expect(cell('A2')).toHaveText('Бета');
+  await row(2).click();
+  await action('Вставить ниже').click();
+  await expect(cell('A3')).toHaveText('');
+  await expect(cell('A4')).toHaveText('Альфа');
+  await row(4).click();
+  await action('Удалить строку').click();
+  await expect(cell('A4')).toHaveCount(0);
+  await undo();
+  await expect(cell('A4')).toHaveText('Альфа');
+
+  await column('B').click();
+  await action('Вставить слева').click();
+  await expect(cell('B1')).toHaveText('');
+  await expect(cell('C1')).toHaveText('Цена');
+  await action('Вставить справа').click();
+  await expect(cell('D1')).toHaveText('Цена');
+  await column('D').click();
+  await action('Удалить столбец').click();
+  await expect(cell('D1')).toHaveText('');
+  await undo();
+  await expect(cell('D1')).toHaveText('Цена');
+  await action('Закрыть таблицу').click();
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  const [object] = await exportObjects(page);
+  expect(object.type).toBe('table');
+  expect(object.width).toBe(600);
+  expect(object.table.rows).toEqual([
+    ['Название', '', '', 'Цена', ''],
+    ['Бета', '', '', '1,20', ''],
+    ['', '', '', '', ''],
+    ['Альфа', '', '', '1,10', ''],
+  ]);
 });
 
 test('choose a visible XLSX sheet, reject invalid files, and undo the complete import', async ({

@@ -105,6 +105,10 @@ const BackgroundGrid = ({ width, height }: { width: number; height: number }) =>
 export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   const { theme } = useTheme();
   const objects = useCanvasObjects();
+  const objectsById = useMemo(
+    () => new Map(objects.map((object) => [object.id, object])),
+    [objects],
+  );
   const renderOrder = useMemo(
     () => [...objects].sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame')),
     [objects],
@@ -383,7 +387,10 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           if (!currentSelection.includes(gesture.id)) select([gesture.id]);
         }
         gesture.drag.delta = { x: dx, y: dy };
-        previewDrag(gesture.drag, moveObjects(gesture.drag, objectsMap, gesture.drag.delta));
+        previewDrag(
+          gesture.drag,
+          moveObjects(gesture.drag, objectsMap, gesture.drag.delta, objectsById),
+        );
         break;
       }
       case 'note':
@@ -670,7 +677,15 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   function previewDrag(gesture: DragGesture, updates: Map<string, CanvasObject>) {
     const layer = objectLayerRef.current;
     if (!layer) return;
-    const previewObjects = { get: (id: string) => updates.get(id) ?? objectsMap.get(id) };
+    const previewObjects = {
+      get: (id: string) => {
+        const object = objectsById.get(id);
+        const moved = updates.get(id);
+        return object && moved
+          ? { ...object, ...moved, width: object.width, height: object.height }
+          : (moved ?? object);
+      },
+    };
     for (const node of layer.getChildren()) {
       const object = previewObjects.get(node.id());
       if (!object) continue;
@@ -699,7 +714,10 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     const gesture = gestureRef.current;
     if (gesture?.kind !== 'move' || !gesture.drag) return;
     if (canMove(gesture.drag)) {
-      previewDrag(gesture.drag, moveObjects(gesture.drag, objectsMap, gesture.drag.delta));
+      previewDrag(
+        gesture.drag,
+        moveObjects(gesture.drag, objectsMap, gesture.drag.delta, objectsById),
+      );
     } else {
       cancelGesture();
     }
@@ -714,7 +732,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       previewDrag(gesture, new Map());
       return;
     }
-    const updates = moveObjects(gesture, objectsMap, gesture.delta);
+    const updates = moveObjects(gesture, objectsMap, gesture.delta, objectsById);
     previewDrag(gesture, updates);
     if (!updates.size) return;
     // #ENG One completed gesture is one history entry and one shared update.
@@ -783,7 +801,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
             <BoardObject
               key={obj.id}
               object={obj}
-              objects={objectsMap}
+              objects={objectsById}
               boardId={syncConfig.managed ? syncConfig.boardId : undefined}
               scale={scale}
               accent={selectedIds.includes(obj.id) ? theme.canvasAccent : undefined}
@@ -810,7 +828,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
                   zIndex: 0,
                   color: drawingShape.type === 'frame' ? '#ffffff' : shapeColor,
                 }}
-                objects={objectsMap}
+                objects={objectsById}
                 accent={theme.canvasAccent}
                 scale={scale}
               />

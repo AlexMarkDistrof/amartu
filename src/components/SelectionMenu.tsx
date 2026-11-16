@@ -29,7 +29,14 @@ import {
   AlignVerticalJustifyEnd,
 } from 'lucide-react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { alignSelection, objectsMap, awareness, toggleCheckbox, undoManager } from '../lib/yjs';
+import {
+  alignSelection,
+  objectsMap,
+  awareness,
+  readBoardObject,
+  toggleCheckbox,
+  undoManager,
+} from '../lib/yjs';
 import { generateUUID } from '../utils/uuid';
 import { syncConfig } from '../lib/config';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
@@ -230,7 +237,8 @@ export function SelectionMenu() {
     setCommentInput('');
   };
 
-  const connectorAnchor = obj.type === 'arrow' ? connectorGeometry(obj, objectsMap).label : null;
+  const connectorAnchor =
+    obj.type === 'arrow' ? connectorGeometry(obj, { get: readBoardObject }).label : null;
   const screenX = stagePos.x + (obj.x + (connectorAnchor?.x ?? 0)) * scale;
   const screenY = stagePos.y + (obj.y + (connectorAnchor?.y ?? 0)) * scale;
   const objWidth = obj.width * scale;

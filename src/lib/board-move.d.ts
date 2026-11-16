@@ -18,4 +18,5 @@ export function moveObjects(
   gesture: MoveSelection,
   objects: BoardObjects,
   delta: { x: number; y: number },
+  geometry?: Pick<BoardObjects, 'get'>,
 ): Map<string, CanvasObject>;

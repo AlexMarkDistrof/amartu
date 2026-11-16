@@ -13,7 +13,15 @@ import {
   type KanbanAction,
 } from './kanban.js';
 import { projectBoardObject } from './structured-board.js';
-import { TABLES_KEY, readTable, tableSize, validateTable, writeTable } from './board-table.js';
+import {
+  TABLES_KEY,
+  changeTableCell,
+  changeTableStructure,
+  tableSize,
+  validateTable,
+  writeTable,
+  type TableStructureAction,
+} from './board-table.js';
 import {
   changeMindMap,
   createMindMapNode,
@@ -86,31 +94,32 @@ export function clearBoardObjects() {
   tables.clear();
 }
 
-export function updateTableCell(
-  id: string,
-  row: number,
-  column: number,
-  initial: string,
-  text: string,
-) {
+function editTable(id: string, change: (map: Y.Map<unknown>) => void) {
   if (!canSave()) throw new Error('Для изменения таблицы нужны права редактирования.');
   const object = objectsMap.get(id);
   const map = tables.get(id);
   if (object?.type !== 'table' || object.isLocked || !(map instanceof Y.Map))
     throw new Error('Таблица недоступна для редактирования.');
-  const table = readTable(map);
-  const current = table.rows[row]?.[column];
-  if (current === undefined) throw new Error('Ячейка недоступна.');
-  if (text === current) return;
-  if (current !== initial)
-    throw new Error('Ячейку уже изменил другой участник. Откройте её заново.');
-  table.rows[row][column] = text;
-  validateTable(table);
-  const key = `${row}:${column}`;
   undoManager.stopCapturing();
-  if (text) map.set(key, text);
-  else map.delete(key);
-  undoManager.stopCapturing();
+  try {
+    ydoc.transact(() => change(map));
+  } finally {
+    undoManager.stopCapturing();
+  }
+}
+
+export function updateTableCell(
+  id: string,
+  row: string,
+  column: string,
+  initial: string,
+  text: string,
+) {
+  editTable(id, (map) => changeTableCell(map, row, column, initial, text));
+}
+
+export function updateTableStructure(id: string, action: TableStructureAction) {
+  editTable(id, (map) => changeTableStructure(map, action));
 }
 
 type KanbanRecord = Parameters<typeof writeKanbanRecord>[1];
@@ -191,13 +200,18 @@ export function toggleCheckbox(id: string) {
 }
 
 export function alignSelection(ids: string[], alignment: Alignment) {
-  const current = ids.map((id) => objectsMap.get(id)).filter(canAlign);
+  const current = ids.map(readBoardObject).filter(canAlign);
   const updates = alignObjects(current, alignment).filter(
     (object, index) => object.x !== current[index].x || object.y !== current[index].y,
   );
   if (!updates.length) return;
   undoManager.stopCapturing();
-  ydoc.transact(() => updates.forEach((object) => objectsMap.set(object.id, object)));
+  ydoc.transact(() =>
+    updates.forEach(({ id, x, y }) => {
+      const object = objectsMap.get(id);
+      if (object) objectsMap.set(id, { ...object, x, y });
+    }),
+  );
   undoManager.stopCapturing();
 }
 

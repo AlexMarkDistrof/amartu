@@ -1,6 +1,6 @@
-import { useId, useState, type FormEvent } from 'react';
-import { Pencil, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
-import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import { memo, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronLeft, ChevronRight, Pencil, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
+import { getCanvasObject, useCanvasObject } from '../hooks/useCanvasObjects';
 import {
   documentListItems,
   documentUrl,
@@ -8,7 +8,6 @@ import {
   MAX_DOCUMENT_BLOCKS,
   MAX_DOCUMENT_LINK,
   MAX_DOCUMENT_TITLE,
-  readDocumentState,
   type DocumentAction,
 } from '../lib/board-document.js';
 import { documents, undoManager, updateDocument } from '../lib/yjs';
@@ -27,11 +26,12 @@ const formats = {
   link: 'Ссылка',
 };
 const actionButton = 'rounded-md p-2 hover:bg-indigo-50 hover:text-slate-900 disabled:opacity-40';
+const DOCUMENT_PAGE_SIZE = 20;
 type Draft =
   | { mode: 'title'; title: string; initial: string }
   | { mode: 'block'; block: DocumentBlock; initial?: DocumentBlock; after?: string };
 
-function BlockContent({ block }: { block: DocumentBlock }) {
+const BlockContent = memo(function BlockContent({ block }: { block: DocumentBlock }) {
   const textClass = 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
   if (block.kind === 'heading')
     return <h3 className={`${textClass} text-2xl font-bold`}>{block.text}</h3>;
@@ -66,15 +66,15 @@ function BlockContent({ block }: { block: DocumentBlock }) {
     );
   }
   return <p className={`${textClass} !m-0 !text-[var(--fg)]`}>{block.text || 'Пустой абзац'}</p>;
-}
+});
 
-export function DocumentEditor({ readOnly }: { readOnly: boolean }) {
+export const DocumentEditor = memo(function DocumentEditor({ readOnly }: { readOnly: boolean }) {
   const id = useCanvasStore((state) => state.editingId);
   const close = useCanvasStore((state) => state.setEditingId);
-  const object = useCanvasObjects().find((item) => item.id === id && item.type === 'document');
-  const map = object && documents.get(object.id);
+  const object = useCanvasObject(id);
+  const map = object?.type === 'document' && documents.get(object.id);
   if (!object?.document || !map) return null;
-  const { pending } = readDocumentState(map);
+  const pending = Math.max(0, map.size - 1 - object.document.blocks.length);
   const editable = !readOnly && !object.isLocked;
   return (
     <DocumentDialog
@@ -86,7 +86,7 @@ export function DocumentEditor({ readOnly }: { readOnly: boolean }) {
       onClose={() => close(null)}
     />
   );
-}
+});
 
 function DocumentDialog({
   id,
@@ -103,13 +103,36 @@ function DocumentDialog({
 }) {
   const match = useCanvasStore((state) => state.searchMatch);
   const titleId = useId();
+  const content = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState('');
-  const canAdd = !pending && document.blocks.length < MAX_DOCUMENT_BLOCKS;
+  const [revealId, setRevealId] = useState<string>();
+  const { blocks } = document;
+  const [requestedPage, setRequestedPage] = useState(() => {
+    const index = match?.kind === 'block' ? blocks.findIndex((block) => block.id === match.id) : -1;
+    return Math.floor(Math.max(0, index) / DOCUMENT_PAGE_SIZE);
+  });
+  const pageCount = Math.max(1, Math.ceil(blocks.length / DOCUMENT_PAGE_SIZE));
+  const page = Math.min(requestedPage, pageCount - 1);
+  const first = page * DOCUMENT_PAGE_SIZE;
+  const canAdd = !pending && blocks.length < MAX_DOCUMENT_BLOCKS;
+
+  useLayoutEffect(() => {
+    if (revealId)
+      content.current
+        ?.querySelector(`[data-document-block="${CSS.escape(revealId)}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+  }, [revealId]);
+
+  function goToPage(index: number) {
+    setRequestedPage(index);
+    if (content.current) content.current.scrollTop = 0;
+  }
 
   function edit(value?: Draft) {
     setError('');
     setDraft(value);
+    setRevealId(undefined);
   }
 
   function apply(action: DocumentAction) {
@@ -117,6 +140,16 @@ function DocumentDialog({
     try {
       updateDocument(id, action);
       edit();
+      if (action.kind === 'insert' || action.kind === 'update') {
+        const blockId = action.block.id;
+        const index = getCanvasObject(id)?.document?.blocks.findIndex(
+          (block) => block.id === blockId,
+        );
+        if (index !== undefined && index >= 0) {
+          setRequestedPage(Math.floor(index / DOCUMENT_PAGE_SIZE));
+          setRevealId(blockId);
+        }
+      }
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Не удалось изменить документ.');
     }
@@ -202,7 +235,7 @@ function DocumentDialog({
           </button>
         </div>
       </header>
-      <div className="max-h-[68dvh] overflow-auto px-4 py-3 sm:px-7">
+      <div ref={content} className="max-h-[68dvh] overflow-auto px-4 py-3 sm:px-7">
         {pending > 0 && (
           <p role="status">
             Одновременные правки превысили лимит. Освободите место, чтобы увидеть остальные блоки.
@@ -303,10 +336,11 @@ function DocumentDialog({
           </p>
         )}
         <article className="divide-y divide-[var(--border)]" aria-label="Содержимое документа">
-          {document.blocks.map((block, index) => (
+          {blocks.slice(first, first + DOCUMENT_PAGE_SIZE).map((block, index) => (
             <section
               key={block.id}
               className="flex items-start gap-1 py-3 sm:gap-3"
+              data-document-block={block.id}
               {...searchMatchProps(match?.kind === 'block' && match.id === block.id)}
             >
               <div className="min-w-0 flex-1 py-1">
@@ -317,7 +351,7 @@ function DocumentDialog({
                   <button
                     type="button"
                     title="Изменить блок"
-                    aria-label={`Изменить блок ${index + 1}`}
+                    aria-label={`Изменить блок ${first + index + 1}`}
                     className={actionButton}
                     onClick={() => edit({ mode: 'block', block, initial: block })}
                   >
@@ -326,7 +360,7 @@ function DocumentDialog({
                   <button
                     type="button"
                     title="Вставить после блока"
-                    aria-label={`Вставить после блока ${index + 1}`}
+                    aria-label={`Вставить после блока ${first + index + 1}`}
                     className={actionButton}
                     disabled={!canAdd}
                     onClick={() => add(block.id)}
@@ -336,7 +370,7 @@ function DocumentDialog({
                   <button
                     type="button"
                     title="Удалить блок"
-                    aria-label={`Удалить блок ${index + 1}`}
+                    aria-label={`Удалить блок ${first + index + 1}`}
                     className={actionButton}
                     onClick={() => apply({ kind: 'remove', id: block.id })}
                   >
@@ -346,15 +380,50 @@ function DocumentDialog({
               )}
             </section>
           ))}
-          {!document.blocks.length && !draft && <p>Пустой документ.</p>}
+          {!blocks.length && !draft && <p>Пустой документ.</p>}
         </article>
       </div>
-      {editable && (
-        <div className="flex justify-end border-t border-[var(--border)] p-3">
-          <button type="button" className="button-primary" disabled={!canAdd} onClick={() => add()}>
-            Добавить блок
-          </button>
-        </div>
+      {(pageCount > 1 || editable) && (
+        <footer className="!mt-0 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] p-3">
+          {pageCount > 1 && (
+            <nav
+              aria-label="Страницы документа"
+              className="mr-auto flex items-center gap-1 text-sm"
+            >
+              <button
+                type="button"
+                className={actionButton}
+                aria-label="Предыдущая страница документа"
+                disabled={page === 0}
+                onClick={() => goToPage(page - 1)}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+              </button>
+              <span aria-live="polite">
+                Страница {page + 1} из {pageCount}
+              </span>
+              <button
+                type="button"
+                className={actionButton}
+                aria-label="Следующая страница документа"
+                disabled={page + 1 >= pageCount}
+                onClick={() => goToPage(page + 1)}
+              >
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            </nav>
+          )}
+          {editable && (
+            <button
+              type="button"
+              className="button-primary"
+              disabled={!canAdd}
+              onClick={() => add()}
+            >
+              Добавить блок
+            </button>
+          )}
+        </footer>
       )}
     </ModalDialog>
   );

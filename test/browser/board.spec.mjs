@@ -581,6 +581,130 @@ test('create structured documents with safe links and collaborate by block', asy
   expect(svg).not.toContain('Скрытая строка');
 });
 
+test('page through a full-size document and edit a result from the last page', async ({
+  page,
+  browser,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  const title = 'План запуска';
+  const lastMarker = 'Контрольная точка в конце';
+  const details =
+    'Команда сверяет сроки, обновляет список задач и фиксирует результат каждой проверки. ';
+  const blocks = Array.from({ length: 80 }, (_, index) => ({
+    id: randomUUID(),
+    kind: index % 20 === 0 || index === 79 ? 'heading' : 'paragraph',
+    text: (`${index === 79 ? lastMarker : `Раздел ${index + 1}.`} ` + details.repeat(4)).slice(
+      0,
+      300,
+    ),
+  }));
+  await register(page, app, `long-doc-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Длинный документ');
+  const boardUrl = page.url();
+  await importExportFixture(page, [
+    {
+      id: 'long-doc',
+      type: 'document',
+      x: 310,
+      y: 330,
+      width: 400,
+      height: 236,
+      color: '#ffffff',
+      document: { title, blocks },
+    },
+  ]);
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  await expectSaved(page);
+
+  const dialog = (tab) => tab.getByRole('dialog', { name: title });
+  const article = (tab) => dialog(tab).getByRole('article', { name: 'Содержимое документа' });
+  const search = async (tab, query) => {
+    await tab.getByRole('button', { name: 'Поиск по доске', exact: true }).click();
+    const results = tab.getByRole('dialog', { name: 'Поиск по доске' });
+    await results.getByRole('searchbox').fill(query);
+    await results
+      .getByRole('list', { name: 'Результаты поиска' })
+      .getByRole('button')
+      .first()
+      .click();
+  };
+  const close = (tab) => dialog(tab).getByRole('button', { name: 'Закрыть документ' }).click();
+  const pageStatus = (tab, pageNumber) =>
+    dialog(tab).getByText(`Страница ${pageNumber} из 4`, { exact: true });
+  const action = (tab, name) => dialog(tab).getByRole('button', { name, exact: true });
+  await search(page, title);
+  await expect(pageStatus(page, 1)).toBeVisible();
+  await expect(article(page).locator(':scope > section')).toHaveCount(20);
+  await expect(article(page).getByText(lastMarker, { exact: false })).toHaveCount(0);
+  await expect(action(page, 'Добавить блок')).toBeDisabled();
+  await action(page, 'Следующая страница документа').click();
+  await expect(pageStatus(page, 2)).toBeVisible();
+  await expect(article(page).getByText(blocks[20].text)).toBeInViewport();
+  await close(page);
+
+  await search(page, lastMarker);
+  await expect(pageStatus(page, 4)).toBeVisible();
+  const match = (tab) => dialog(tab).locator('[data-board-search-match]');
+  await expect(match(page)).toHaveText(blocks[79].text);
+  await expect(match(page)).toBeInViewport();
+
+  const peerContext = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  try {
+    const peer = await peerContext.newPage();
+    const email = `long-doc-viewer-${suffix}@example.test`;
+    await register(peer, app, email, 'Читатель');
+    const boardId = new URL(boardUrl).searchParams.get('board');
+    const { board } = await (
+      await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+    ).json();
+    const access = await page.request.post(
+      `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+      {
+        headers: { origin: app.origin },
+        data: { email, role: 'viewer' },
+      },
+    );
+    expect(access.ok()).toBeTruthy();
+    await peer.goto(boardUrl);
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await search(peer, lastMarker);
+    await expect(pageStatus(peer, 4)).toBeVisible();
+    await expect(match(peer)).toHaveText(blocks[79].text);
+    await expect(match(peer)).toBeInViewport();
+    await expect(action(peer, 'Изменить блок 80')).toHaveCount(0);
+    await peer.screenshot({ path: testInfo.outputPath('long-document-reader-mobile.png') });
+
+    await action(page, 'Изменить блок 80').click();
+    await dialog(page).getByRole('textbox', { name: 'Текст блока' }).fill('Заключение обновлено');
+    await action(page, 'Сохранить блок').click();
+    await expect(match(page)).toBeInViewport();
+    await expect(match(peer)).toHaveText('Заключение обновлено');
+    await action(page, 'Отменить действие на доске').click();
+    await expect(match(peer)).toHaveText(blocks[79].text);
+    await page.screenshot({ path: testInfo.outputPath('long-document-editor.png') });
+  } finally {
+    await peerContext.close();
+  }
+
+  await action(page, 'Удалить блок 80').click();
+  for (let index = 0; index < 3; index++)
+    await action(page, 'Предыдущая страница документа').click();
+  await expect(pageStatus(page, 1)).toBeVisible();
+  await action(page, 'Вставить после блока 20').click();
+  await dialog(page).getByRole('textbox', { name: 'Текст блока' }).fill('Блок на границе страниц');
+  await action(page, 'Сохранить блок').click();
+  await expect(pageStatus(page, 2)).toBeVisible();
+  await expect(article(page).getByText('Блок на границе страниц')).toBeInViewport();
+  await expect(action(page, 'Изменить блок 21')).toBeVisible();
+  await action(page, 'Отменить действие на доске').click();
+  await action(page, 'Отменить действие на доске').click();
+  await close(page);
+  await expectSaved(page);
+  const exported = (await exportObjects(page)).find((object) => object.type === 'document');
+  expect(exported.document).toEqual({ title, blocks });
+});
+
 test('import CSV as a collaborative table and show readers a read-only grid', async ({
   page,
   app,

@@ -1,9 +1,20 @@
+import { memo, useMemo } from 'react';
 import { Group, Rect, Text } from 'react-konva';
 import { DOCUMENT_SIZE, previewDocument } from '../lib/board-document.js';
 import type { CanvasObject } from '../types';
 
-export function DocumentFigure({ object, accent }: { object: CanvasObject; accent?: string }) {
-  const preview = object.document ? previewDocument(object.document) : object.documentPreview;
+export const DocumentFigure = memo(function DocumentFigure({
+  object,
+  accent,
+}: {
+  object: CanvasObject;
+  accent?: string;
+}) {
+  const { document, documentPreview } = object;
+  const preview = useMemo(
+    () => (document ? previewDocument(document) : documentPreview),
+    [document, documentPreview],
+  );
   if (!preview) return null;
   const { width, height } = DOCUMENT_SIZE;
   return (
@@ -68,4 +79,4 @@ export function DocumentFigure({ object, accent }: { object: CanvasObject; accen
       )}
     </Group>
   );
-}
+});

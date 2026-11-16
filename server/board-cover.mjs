@@ -57,7 +57,13 @@ async function renderData(pool, boardId, revision) {
     return visible.reverse().map((object) => {
       if (object.type === 'pen') return { ...object, points: samplePoints(object.points) };
       if (object.type === 'mindmap')
-        return { ...object, mindMapNodes: visibleMindMapNodes(object.mindMapNodes, 24) };
+        return {
+          ...object,
+          mindMapNodes: visibleMindMapNodes(object.mindMapNodes, 24).map((node) => ({
+            ...node,
+            linkedObjectIds: undefined,
+          })),
+        };
       if (object.type === 'kanban') {
         const columns = object.kanban.columns.slice(0, 4);
         const items = cardsByColumn(object.kanban);

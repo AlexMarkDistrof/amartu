@@ -52,6 +52,7 @@ import { BoardImageExportDialog } from './BoardImageExportDialog';
 import { TableImportDialog } from './TableImportDialog';
 import { emptyTable, tableSize } from '../lib/board-table.js';
 import { DOCUMENT_SIZE, emptyDocument } from '../lib/board-document.js';
+import { isMindMapLinkTarget } from '../lib/mind-map.js';
 import type { CanvasObject, TableData } from '../types';
 
 export function BoardHeader({
@@ -165,6 +166,9 @@ export function BoardHeader({
         throw new Error('Для импорта нужны права редактирования доски.');
       let nextZ = Math.max(0, ...Array.from(objectsMap.values(), (object) => object.zIndex)) + 1;
       const importedIds = new Map(objects.map((object) => [object.id, generateUUID()]));
+      const linkedIds = new Map(
+        objects.filter(isMindMapLinkTarget).map(({ id }) => [id, importedIds.get(id)!]),
+      );
       const imported = objects
         .sort((a, b) => a.zIndex - b.zIndex)
         .map((object) => {
@@ -173,6 +177,12 @@ export function BoardHeader({
             ...value,
             id: importedIds.get(object.id)!,
             zIndex: nextZ++,
+            ...(value.mindMapNodes && {
+              mindMapNodes: value.mindMapNodes.map((node) => ({
+                ...node,
+                linkedObjectIds: node.linkedObjectIds?.flatMap((id) => linkedIds.get(id) ?? []),
+              })),
+            }),
             ...(value.imageId && { imageId: imageIds.get(value.imageId) }),
             ...(startObjectId &&
               importedIds.has(startObjectId) && { startObjectId: importedIds.get(startObjectId) }),

@@ -3,14 +3,28 @@ export const MIND_MAPS_KEY = 'mindmaps';
 export const MAX_MIND_MAP_NODES = 300;
 export const MAX_MIND_MAP_DEPTH = 24;
 export const MAX_MIND_MAP_TEXT = 180;
+export const MAX_MIND_MAP_LINKS = 8;
 export const MIND_MAP_STYLES = ['plain', 'box', 'round'];
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
+const linkPrefix = 'object:';
 const byOrder = (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+function isLinkId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+
+export function isMindMapLinkTarget(object) {
+  return (
+    isLinkId(object?.id) &&
+    ((object.type === 'table' && Boolean(object.table)) ||
+      (object.type === 'document' && Boolean(object.document)))
+  );
+}
 
 export function readMindMapNode(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { id, parentId, text, order, collapsed, style } = value;
+  const { id, parentId, text, order, collapsed, style, linkedObjectIds } = value;
   if (
     typeof id !== 'string' ||
     !idPattern.test(id) ||
@@ -25,7 +39,23 @@ export function readMindMapNode(value) {
     !MIND_MAP_STYLES.includes(style)
   )
     return null;
-  return { id, parentId, text, order, collapsed, style };
+  if (
+    linkedObjectIds !== undefined &&
+    (!Array.isArray(linkedObjectIds) ||
+      linkedObjectIds.length > MAX_MIND_MAP_LINKS ||
+      !Array.from(linkedObjectIds).every(isLinkId) ||
+      new Set(linkedObjectIds).size !== linkedObjectIds.length)
+  )
+    return null;
+  return {
+    id,
+    parentId,
+    text,
+    order,
+    collapsed,
+    style,
+    ...(linkedObjectIds?.length && { linkedObjectIds }),
+  };
 }
 
 export function createMindMapNode(id, parentId, text, order = 0) {
@@ -147,7 +177,12 @@ export function layoutMindMap(values) {
 
   function measure(node, depth = 0) {
     const width = depth ? 190 : 216;
-    const lines = wrappedLabel(node.text, width - 24);
+    const linkSpace = node.linkedObjectIds
+      ? node.collapsed && children.has(node.id)
+        ? 40
+        : 24
+      : 0;
+    const lines = wrappedLabel(node.text, width - 24 - linkSpace);
     const height = Math.max(44, lines.length * 20 + 20);
     const branches = node.collapsed
       ? []
@@ -262,6 +297,19 @@ export function changeMindMap(nodes, id, action) {
     case 'toggle':
       next = patch({ collapsed: !node.collapsed });
       break;
+    case 'link': {
+      const links = node.linkedObjectIds ?? [];
+      if (!isLinkId(action.objectId)) throw new Error('Некорректный идентификатор объекта.');
+      if (links.includes(action.objectId)) break;
+      if (links.length >= MAX_MIND_MAP_LINKS) throw new Error('Достигнут предел связей узла.');
+      next = patch({ linkedObjectIds: [...links, action.objectId].sort() });
+      break;
+    }
+    case 'unlink':
+      next = patch({
+        linkedObjectIds: node.linkedObjectIds?.filter((objectId) => objectId !== action.objectId),
+      });
+      break;
     case 'remove': {
       if (id === MIND_MAP_ROOT) throw new Error('Корневую идею можно удалить вместе с картой.');
       const removing = new Set(mindMapBranch(children, id));
@@ -315,6 +363,12 @@ export function projectMindMap(object, maps) {
     for (const [id, record] of entries) {
       if (!record || typeof record.get !== 'function') continue;
       const position = record.get('position');
+      const linkedObjectIds = [];
+      for (const key of record.keys()) {
+        if (!key.startsWith(linkPrefix) || record.get(key) !== true) continue;
+        const objectId = key.slice(linkPrefix.length);
+        if (isLinkId(objectId)) linkedObjectIds.push(objectId);
+      }
       yield {
         id,
         parentId: position?.parentId,
@@ -322,6 +376,7 @@ export function projectMindMap(object, maps) {
         text: record.get('text'),
         collapsed: record.get('collapsed'),
         style: record.get('style'),
+        linkedObjectIds: linkedObjectIds.sort().slice(0, MAX_MIND_MAP_LINKS),
       };
     }
   }
@@ -335,4 +390,9 @@ export function writeMindMapNode(record, node, before) {
   for (const field of ['text', 'collapsed', 'style']) {
     if (!before || before[field] !== node[field]) record.set(field, node[field]);
   }
+  const links = node.linkedObjectIds ?? [];
+  const oldLinks = before?.linkedObjectIds ?? [];
+  if (links === oldLinks) return;
+  for (const id of oldLinks) if (!links.includes(id)) record.delete(linkPrefix + id);
+  for (const id of links) if (!oldLinks.includes(id)) record.set(linkPrefix + id, true);
 }

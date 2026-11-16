@@ -5,7 +5,11 @@ export const MIND_MAPS_KEY: 'mindmaps';
 export const MAX_MIND_MAP_NODES: number;
 export const MAX_MIND_MAP_DEPTH: number;
 export const MAX_MIND_MAP_TEXT: number;
+export const MAX_MIND_MAP_LINKS: number;
 export const MIND_MAP_STYLES: readonly MindMapStyle[];
+export function isMindMapLinkTarget(
+  object: CanvasObject | undefined,
+): object is CanvasObject & { type: 'document' | 'table' };
 export function readMindMapNode(value: unknown): MindMapNode | null;
 export function createMindMapNode(
   id: string,
@@ -22,6 +26,7 @@ export type MindMapAction =
   | { type: 'edit'; text: string }
   | { type: 'style'; style: MindMapStyle }
   | { type: 'toggle' }
+  | { type: 'link' | 'unlink'; objectId: string }
   | { type: 'remove' }
   | { type: 'reorder'; delta: -1 | 1 }
   | { type: 'reparent'; parentId: string };
@@ -55,7 +60,7 @@ export function mindMapBounds(object: CanvasObject): {
 };
 export function visibleMindMapNodes(nodes: MindMapNode[], limit: number): MindMapNode[];
 export function writeMindMapNode(
-  record: { set(key: string, value: unknown): unknown },
+  record: { set(key: string, value: unknown): unknown; delete(key: string): unknown },
   node: MindMapNode,
   before?: MindMapNode,
 ): void;

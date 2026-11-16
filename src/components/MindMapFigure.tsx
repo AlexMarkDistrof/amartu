@@ -7,11 +7,13 @@ export function MindMapFigure({
   object,
   selected,
   accent,
+  showLinks,
   onBranchClick,
 }: {
   object: CanvasObject;
   selected?: string;
   accent?: string;
+  showLinks?: boolean;
   onBranchClick?: (id: string) => void;
 }) {
   const layout = useMemo(() => layoutMindMap(object.mindMapNodes), [object.mindMapNodes]);
@@ -31,6 +33,7 @@ export function MindMapFigure({
         const plain = node.style === 'plain';
         const active = node.id === selected;
         const color = root && !plain ? '#ffffff' : '#2b2541';
+        const linked = showLinks && Boolean(node.linkedObjectIds?.length);
         return (
           <Group
             key={node.id}
@@ -68,12 +71,26 @@ export function MindMapFigure({
                 text="…"
                 width={20}
                 height={height}
-                x={width - 23}
+                x={width - (linked ? 45 : 23)}
                 verticalAlign="middle"
                 fontSize={14}
                 fill={color}
                 listening={false}
               />
+            )}
+            {linked && (
+              <Group name="mindmap-links" nodeId={node.id} x={width - 27} y={(height - 24) / 2}>
+                <Rect width={24} height={24} cornerRadius={5} fill="#e7defa" />
+                <Path
+                  x={4}
+                  y={4}
+                  data="M7 5.5 8.5 4a3 3 0 0 1 4.2 4.2l-1.5 1.5 M9 10.5 7.5 12a3 3 0 0 1-4.2-4.2l1.5-1.5 M6 10l4-4"
+                  stroke="#493589"
+                  strokeWidth={1.5}
+                  lineCap="round"
+                  listening={false}
+                />
+              </Group>
             )}
           </Group>
         );

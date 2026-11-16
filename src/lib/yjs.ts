@@ -32,6 +32,7 @@ import {
 import {
   changeMindMap,
   createMindMapNode,
+  isMindMapLinkTarget,
   MIND_MAP_ROOT,
   MIND_MAPS_KEY,
   projectMindMap,
@@ -199,6 +200,8 @@ export function applyMindMapAction(mapId: string, branchId: string, action: Mind
   const map = mindMaps.get(mapId);
   if (object?.type !== 'mindmap' || object.isLocked || !(map instanceof Y.Map))
     throw new Error('Карта идей недоступна для редактирования.');
+  if (action.type === 'link' && !isMindMapLinkTarget(readBoardObject(action.objectId)))
+    throw new Error('Выберите документ или таблицу на этой доске.');
   const before = projectMindMap(object, mindMaps).mindMapNodes!;
   const { nodes, selected } = changeMindMap(before, branchId, action);
   const previous = new Map(before.map((node) => [node.id, node]));

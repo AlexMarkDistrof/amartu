@@ -7,6 +7,7 @@ export interface MindMapNode {
   order: number;
   collapsed: boolean;
   style: MindMapStyle;
+  linkedObjectIds?: string[];
 }
 
 export interface KanbanColumn {

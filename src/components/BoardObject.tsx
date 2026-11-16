@@ -18,6 +18,7 @@ export function BoardObject({
   editing = false,
   onTransformEnd,
   mindMapBranch,
+  showMindMapLinks,
   onMindMapBranchClick,
   boardId,
 }: {
@@ -28,6 +29,7 @@ export function BoardObject({
   editing?: boolean;
   onTransformEnd?: (event: KonvaEventObject<Event>) => void;
   mindMapBranch?: string;
+  showMindMapLinks?: boolean;
   onMindMapBranchClick?: (id: string) => void;
   boardId?: string;
 }) {
@@ -60,6 +62,7 @@ export function BoardObject({
         object={obj}
         selected={mindMapBranch}
         accent={accent}
+        showLinks={showMindMapLinks}
         onBranchClick={onMindMapBranchClick}
       />
     );

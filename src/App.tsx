@@ -16,6 +16,7 @@ import { awareness, getBoardRole, subscribeToBoardRole } from './lib/yjs';
 import { getLocalUser } from './lib/user';
 import { useCanvasStore } from './stores/canvasStore';
 import { MindMapControls } from './components/MindMapControls';
+import { MindMapLinksDialog } from './components/MindMapLinksDialog';
 import { KanbanEditor } from './components/KanbanEditor';
 import { TableEditor } from './components/TableEditor';
 import { DocumentEditor } from './components/DocumentEditor';
@@ -76,6 +77,7 @@ function App({
       <SyncStatus />
       {!readOnly && <SelectionMenu />}
       {!readOnly && <MindMapControls />}
+      <MindMapLinksDialog readOnly={readOnly} />
       <KanbanEditor readOnly={readOnly} />
       <TableEditor readOnly={readOnly} />
       <DocumentEditor readOnly={readOnly} />

@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   changeMindMap,
   createMindMapNode,
+  isMindMapLinkTarget,
+  MAX_MIND_MAP_LINKS,
   mindMapChildren,
   layoutMindMap,
   mindMapBounds,
@@ -68,6 +70,57 @@ test('порядок доставки не меняет разрешение с�
   assert.deepEqual(resolved, resolveMindMap([...input].reverse()));
   assert.doesNotThrow(() => validateMindMap(resolved));
   assert.equal(resolved.find(({ id }) => id === 'orphan').parentId, 'root');
+});
+
+test('узел принимает ограниченный список уникальных идентификаторов документов и таблиц', () => {
+  for (const linkedObjectIds of [
+    'doc',
+    ['doc', 'doc'],
+    ['https://example.test/document'],
+    ['x'.repeat(129)],
+    Array.from({ length: MAX_MIND_MAP_LINKS + 1 }, (_, i) => `doc-${i}`),
+  ]) {
+    assert.throws(() => validateMindMap([{ ...root, linkedObjectIds }]));
+  }
+  assert.equal(isMindMapLinkTarget({ id: 'doc', type: 'sticky' }), false);
+  assert.equal(isMindMapLinkTarget({ id: 'doc', type: 'document' }), false);
+  assert.equal(isMindMapLinkTarget({ id: 'doc', type: 'document', document: {} }), true);
+  const ids = Array.from({ length: MAX_MIND_MAP_LINKS }, (_, i) => `doc-${i}`);
+  const full = [{ ...root, linkedObjectIds: ids }];
+  assert.throws(() => changeMindMap(full, 'root', { type: 'link', objectId: 'overflow' }));
+  assert.deepEqual(changeMindMap(full, 'root', { type: 'link', objectId: ids[0] }).nodes, full);
+});
+
+test('Yjs объединяет связи одного узла и отменяет только локальное изменение', () => {
+  const left = new Y.Doc();
+  const right = new Y.Doc();
+  try {
+    const map = new Y.Map();
+    const record = new Y.Map();
+    left.getMap('mindmaps').set('m', map);
+    map.set(root.id, record);
+    writeMindMapNode(record, root);
+    const undo = new Y.UndoManager(map);
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    const rightRecord = right.getMap('mindmaps').get('m').get(root.id);
+    writeMindMapNode(record, { ...root, linkedObjectIds: ['report'] }, root);
+    writeMindMapNode(rightRecord, { ...root, linkedObjectIds: ['budget'] }, root);
+    Y.applyUpdate(left, Y.encodeStateAsUpdate(right), 'remote');
+    const links = (doc) =>
+      projectMindMap({ type: 'mindmap', id: 'm' }, doc.getMap('mindmaps')).mindMapNodes[0]
+        .linkedObjectIds;
+    assert.deepEqual(links(left), ['budget', 'report']);
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    assert.deepEqual(links(right), links(left));
+    undo.undo();
+    assert.deepEqual(links(left), ['budget']);
+    undo.redo();
+    assert.deepEqual(links(left), ['budget', 'report']);
+    undo.destroy();
+  } finally {
+    left.destroy();
+    right.destroy();
+  }
 });
 
 test('компоновка сохраняет промежутки и переносит текст на большой карте', () => {

@@ -10,6 +10,7 @@ import type { Stage as StageNode } from 'konva/lib/Stage';
 import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
 import { Stage, Layer, Group, Rect, Shape, Transformer, Arrow, Line } from 'react-konva';
 import { useCanvasStore } from '../stores/canvasStore';
+import type { MindMapBranchRef } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
 import {
@@ -45,7 +46,14 @@ type DragGesture = MoveSelection & { anchorId: string; delta: Point };
 const shapeTools = ['rect', 'circle', 'triangle', 'diamond', 'frame'] as const;
 type ShapeTool = (typeof shapeTools)[number];
 type Gesture =
-  | { kind: 'pan'; origin: Point; moved: boolean; contextMenu: boolean; openViewer?: string }
+  | {
+      kind: 'pan';
+      origin: Point;
+      moved: boolean;
+      contextMenu: boolean;
+      openViewer?: string;
+      openMindMapLinks?: MindMapBranchRef;
+    }
   | { kind: 'select' }
   | { kind: 'move'; id: string; drag: DragGesture | null }
   | { kind: 'note'; tool: 'sticky' | 'text' | 'checkbox' | 'mindmap'; moved: boolean }
@@ -314,19 +322,32 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     }
 
     const object = targetObject(target);
+    const linkNodeId: unknown =
+      object?.type === 'mindmap' && event.button === 0 && (readOnly || tool === 'select')
+        ? target?.findAncestor('.mindmap-links', true)?.getAttr('nodeId')
+        : undefined;
+    const openMindMapLinks =
+      object && typeof linkNodeId === 'string'
+        ? { mapId: object.id, nodeId: linkNodeId }
+        : undefined;
     const viewerObject =
       object && (object.type === 'kanban' || object.type === 'table' || object.type === 'document')
         ? object.id
         : undefined;
     const start = canvasPoint(screenStart);
     let gesture: Gesture | undefined;
-    if (event.button === 2 || (readOnly && (event.pointerType !== 'mouse' || viewerObject))) {
+    if (
+      event.button === 2 ||
+      openMindMapLinks ||
+      (readOnly && (event.pointerType !== 'mouse' || viewerObject))
+    ) {
       gesture = {
         kind: 'pan',
         origin: state.stagePos,
         moved: false,
         contextMenu: event.button === 2,
         openViewer: readOnly && event.button === 0 ? viewerObject : undefined,
+        openMindMapLinks,
       };
     } else if (!readOnly) {
       if (tool === 'select') {
@@ -538,6 +559,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           x: gesture.origin.x + screen.x - gesture.screenStart.x,
           y: gesture.origin.y + screen.y - gesture.screenStart.y,
         });
+      } else if (gesture.openMindMapLinks) {
+        state.setMindMapLinks(gesture.openMindMapLinks);
       } else if (readOnly && gesture.openViewer) {
         state.setEditingId(gesture.openViewer);
       } else if (!readOnly && gesture.contextMenu) {
@@ -809,6 +832,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
               scale={scale}
               accent={selectedIds.includes(obj.id) ? theme.canvasAccent : undefined}
               editing={editingId === obj.id}
+              showMindMapLinks={readOnly || tool === 'select'}
               mindMapBranch={
                 selectedIds.length === 1 && selectedIds[0] === obj.id
                   ? (mindMapBranch?.nodeId ?? MIND_MAP_ROOT)

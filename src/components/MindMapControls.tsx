@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Link2, Plus, Trash2 } from 'lucide-react';
 import { applyMindMapAction } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import { useCanvasStore } from '../stores/canvasStore';
@@ -129,6 +129,7 @@ function BranchEditor({
   branch: NonNullable<CanvasObject['mindMapNodes']>[number];
   run: (action: MindMapAction) => void;
 }) {
+  const setMindMapLinks = useCanvasStore((state) => state.setMindMapLinks);
   const [draft, setDraft] = useState<string>();
   const value = draft ?? branch.text;
   const nodes = map.mindMapNodes ?? [];
@@ -204,6 +205,15 @@ function BranchEditor({
           onClick={() => run({ type: 'reorder', delta: 1 })}
         >
           <ArrowDown size={17} />
+        </button>
+        <button
+          type="button"
+          className="rounded-md p-1.5 hover:bg-gray-100"
+          title="Связи узла"
+          aria-label="Связи узла"
+          onClick={() => setMindMapLinks({ mapId: map.id, nodeId: branch.id })}
+        >
+          <Link2 size={17} />
         </button>
         <button
           type="button"

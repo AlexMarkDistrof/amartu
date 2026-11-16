@@ -17,13 +17,15 @@ export type ToolType =
   | 'frame';
 
 export type LibraryMode = 'templates' | 'tools';
+export type MindMapBranchRef = { mapId: string; nodeId: string };
 
 interface CanvasState {
   scale: number;
   stagePos: { x: number; y: number };
   tool: ToolType;
   selectedIds: string[];
-  mindMapBranch: { mapId: string; nodeId: string } | null;
+  mindMapBranch: MindMapBranchRef | null;
+  mindMapLinks: MindMapBranchRef | null;
   editingId: string | null;
   clipboard: CanvasObject | null;
   contextMenu: { x: number; y: number } | null;
@@ -41,6 +43,7 @@ interface CanvasState {
   setTool: (tool: ToolType) => void;
   select: (ids: string[]) => void;
   selectMindMapBranch: (mapId: string, nodeId: string) => void;
+  setMindMapLinks: (branch: MindMapBranchRef | null) => void;
   setEditingId: (id: string | null) => void;
   setClipboard: (obj: CanvasObject | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
@@ -59,6 +62,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   tool: 'select',
   selectedIds: [],
   mindMapBranch: null,
+  mindMapLinks: null,
   editingId: null,
   clipboard: null,
   contextMenu: null,
@@ -73,7 +77,14 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   setScale: (scale) => set({ scale }),
   setStagePos: (stagePos) => set({ stagePos }),
   setTool: (tool) =>
-    set({ tool, selectedIds: [], mindMapBranch: null, editingId: null, contextMenu: null }),
+    set({
+      tool,
+      selectedIds: [],
+      mindMapBranch: null,
+      mindMapLinks: null,
+      editingId: null,
+      contextMenu: null,
+    }),
   select: (selectedIds) =>
     set((state) => ({
       selectedIds,
@@ -89,7 +100,8 @@ export const useCanvasStore = create<CanvasState>((set) => ({
       editingId: null,
       contextMenu: null,
     }),
-  setEditingId: (editingId) => set({ editingId }),
+  setEditingId: (editingId) => set({ editingId, mindMapLinks: null }),
+  setMindMapLinks: (mindMapLinks) => set({ mindMapLinks, editingId: null, contextMenu: null }),
   setClipboard: (clipboard) => set({ clipboard }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setLibraryMode: (libraryMode) => set({ libraryMode }),

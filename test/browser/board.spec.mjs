@@ -1540,6 +1540,165 @@ test('edit a mind map tree on the canvas and undo a branch deletion', async ({ p
   expect(await exportObjects(page)).toEqual([map]);
 });
 
+test('open linked documents and tables from a mind map as editor and viewer', async ({
+  page,
+  browser,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `link-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Материалы карты');
+  const boardUrl = page.url();
+  const boardId = new URL(boardUrl).searchParams.get('board');
+  const boardApi = `${app.config.apiUrl}/api/boards/${boardId}`;
+  const { board } = await (await page.request.get(boardApi)).json();
+  const geometry = { width: 216, height: 80, color: '#55448e' };
+  const map = { ...geometry, id: 'map', type: 'mindmap', x: 280, y: 210, zIndex: 1 };
+  const fixture = [
+    {
+      ...map,
+      mindMapNodes: [
+        {
+          id: 'root',
+          parentId: null,
+          text: 'Запуск',
+          style: 'round',
+          order: 0,
+          collapsed: false,
+          linkedObjectIds: ['outside', 'note'],
+        },
+      ],
+    },
+    {
+      ...geometry,
+      id: 'brief',
+      type: 'document',
+      x: 570,
+      y: 210,
+      zIndex: 2,
+      document: { title: 'Требования', blocks: [] },
+    },
+    {
+      ...geometry,
+      id: 'budget',
+      type: 'table',
+      x: 930,
+      y: 210,
+      zIndex: 3,
+      table: { title: 'Бюджет', rows: [['120']] },
+    },
+    { ...geometry, id: 'note', type: 'sticky', x: 570, y: 370, zIndex: 4 },
+  ];
+  async function importObjects(objects) {
+    await page.getByLabel('Импорт файла доски').setInputFiles({
+      name: 'mind-map-links.amartu.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects })),
+    });
+    await expect(
+      page.getByText(`Добавлено объектов — ${objects.length}.`, { exact: false }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+    await expectSaved(page);
+  }
+  await importObjects(fixture);
+  await page.mouse.click(map.x + 40, map.y + 22);
+  const linksDialog = (tab) => tab.getByRole('dialog', { name: 'Связи узла' });
+  const links = linksDialog(page);
+  const clickMarker = (tab, offset = 0) => tab.mouse.click(map.x + 201, map.y + 22 + offset);
+  const openLinks = (tab) => tab.getByRole('button', { name: 'Связи узла', exact: true }).click();
+  const closeLinks = (tab) =>
+    linksDialog(tab).getByRole('button', { name: 'Закрыть связи узла' }).click();
+  const add = async (label) => {
+    await links.getByLabel('Документ или таблица').selectOption({ label });
+    await links.getByRole('button', { name: 'Добавить связь' }).click();
+  };
+  await openLinks(page);
+  await expect(links.getByText('У узла пока нет связей.')).toBeVisible();
+  await expect(links.getByLabel('Документ или таблица').locator('option')).toHaveCount(3);
+  await add('Документ · Требования');
+  await add('Таблица · Бюджет');
+  await page.screenshot({ path: testInfo.outputPath('mind-map-links.png') });
+  await links.getByRole('button', { name: 'Открыть Документ · Требования' }).click();
+  const doc = (tab) => tab.getByRole('dialog', { name: 'Требования' });
+  await expect(doc(page).getByRole('button', { name: 'Добавить блок', exact: true })).toBeVisible();
+  await doc(page).getByRole('button', { name: 'Закрыть документ' }).click();
+  await expectSaved(page);
+  const original = await exportObjects(page);
+  const idOf = (objects, type) => objects.find((object) => object.type === type).id;
+  const rootOf = (objects) => objects.find((object) => object.type === 'mindmap').mindMapNodes[0];
+  expect(rootOf(original).linkedObjectIds).toEqual(
+    [idOf(original, 'document'), idOf(original, 'table')].sort(),
+  );
+  const cover = await (await page.request.get(`${boardApi}/cover`)).json();
+  expect(rootOf(cover.objects).linkedObjectIds).toBeUndefined();
+
+  await importObjects(original.map((object) => ({ ...object, y: object.y + 300 })));
+  const all = await exportObjects(page);
+  const copies = all.filter((object) => !original.some(({ id }) => id === object.id));
+  expect(rootOf(copies).linkedObjectIds).toEqual(
+    [idOf(copies, 'document'), idOf(copies, 'table')].sort(),
+  );
+  await page.reload();
+  await expectSaved(page);
+  await clickMarker(page, 300);
+  await expect(links.getByRole('button', { name: 'Открыть Таблица · Бюджет' })).toBeVisible();
+  await closeLinks(page);
+
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    const email = `link-reader-${suffix}@example.test`;
+    await register(peer, app, email, 'Читатель');
+    async function grant(role) {
+      const response = await page.request.post(
+        `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+        { headers: { origin: app.origin }, data: { email, role } },
+      );
+      expect(response.ok()).toBeTruthy();
+    }
+    await grant('editor');
+    await peer.goto(boardUrl);
+    await expectSaved(peer);
+    await clickMarker(peer);
+    await expect(linksDialog(peer).getByLabel('Документ или таблица')).toBeVisible();
+    await grant('viewer');
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(linksDialog(peer)).toHaveCount(0);
+    await clickMarker(peer);
+    await expect(linksDialog(peer).getByLabel('Документ или таблица')).toHaveCount(0);
+    await expect(linksDialog(peer).getByRole('button', { name: /Убрать связь/ })).toHaveCount(0);
+    await linksDialog(peer).getByRole('button', { name: 'Открыть Таблица · Бюджет' }).click();
+    const table = peer.getByRole('dialog', { name: 'Бюджет' });
+    await expect(table.getByRole('cell', { name: '120' })).toBeVisible();
+    await expect(table.getByRole('textbox')).toHaveCount(0);
+    await table.getByRole('button', { name: 'Закрыть таблицу' }).click();
+
+    await page.mouse.click(960, 230);
+    await page.keyboard.press('Delete');
+    await clickMarker(peer);
+    await expect(linksDialog(peer).getByText('Объект недоступен')).toBeVisible();
+    await expect(
+      linksDialog(peer).getByRole('button', { name: 'Открыть Таблица · Бюджет' }),
+    ).toHaveCount(0);
+    await page.getByTitle('Отменить (Ctrl+Z)').click();
+    await expect(
+      linksDialog(peer).getByRole('button', { name: 'Открыть Таблица · Бюджет' }),
+    ).toBeVisible();
+
+    await clickMarker(page);
+    await links.getByRole('button', { name: /Убрать связь.*Требования/ }).click();
+    await expect(
+      linksDialog(peer).getByRole('button', { name: 'Открыть Документ · Требования' }),
+    ).toHaveCount(0);
+    await closeLinks(page);
+    await expectSaved(page);
+    expect(rootOf(await exportObjects(page)).linkedObjectIds).toEqual([idOf(original, 'table')]);
+  } finally {
+    await peerContext.close();
+  }
+});
+
 test('use a mind map template, share edits and retain its branches in snapshots and JSON', async ({
   page,
   browser,

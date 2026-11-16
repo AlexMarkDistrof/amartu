@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import { useCanvasStore } from '../stores/canvasStore';
 import { objectBounds } from '../lib/board-align';
+import { objectPath, pathBounds } from '../lib/board-geometry';
 import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import {
   type BoardSearchResult,
@@ -10,7 +11,6 @@ import {
   MAX_SEARCH_RESULTS,
   searchBoard,
 } from '../lib/board-search';
-import { connectorGeometry } from '../lib/connectors.js';
 import { layoutMindMap } from '../lib/mind-map.js';
 import { getBoardRole, readBoardObject } from '../lib/yjs';
 import type { CanvasObject } from '../types';
@@ -54,32 +54,6 @@ export function BoardSearch() {
   );
 }
 
-function boundsFor(object: CanvasObject) {
-  const points =
-    object.type === 'arrow'
-      ? connectorGeometry(object, { get: readBoardObject }).points
-      : object.type === 'pen'
-        ? object.points
-        : undefined;
-  if (!points?.length) return objectBounds(object);
-  let left = points[0];
-  let right = left;
-  let top = points[1];
-  let bottom = top;
-  for (let i = 2; i + 1 < points.length; i += 2) {
-    left = Math.min(left, points[i]);
-    right = Math.max(right, points[i]);
-    top = Math.min(top, points[i + 1]);
-    bottom = Math.max(bottom, points[i + 1]);
-  }
-  return {
-    left: object.x + left,
-    right: object.x + right,
-    top: object.y + top,
-    bottom: object.y + bottom,
-  };
-}
-
 function branchPosition(object: CanvasObject, id: string) {
   const visible = new Map(
     layoutMindMap(object.mindMapNodes).nodes.map((item) => [item.node.id, item]),
@@ -120,7 +94,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           top: object.y + branch.y,
           bottom: object.y + branch.y + branch.height,
         }
-      : boundsFor(object);
+      : (pathBounds(object, objectPath(object, { get: readBoardObject })) ?? objectBounds(object));
     if (!Object.values(bounds).every(Number.isFinite)) {
       setError(true);
       return;

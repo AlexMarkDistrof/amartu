@@ -98,7 +98,7 @@ export function CommentsPanel({ role }: { role: string }) {
     <>
       <button
         onClick={() => setOpen(!open)}
-        className="absolute bottom-6 left-24 z-50 rounded-xl border bg-white px-4 py-3 text-sm shadow-sm"
+        className="absolute bottom-6 left-24 z-50 rounded-xl border bg-white px-4 py-3 text-sm shadow-sm max-[480px]:left-3"
       >
         Комментарии
       </button>

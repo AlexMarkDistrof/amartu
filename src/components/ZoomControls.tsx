@@ -1,18 +1,37 @@
+import { useId, useRef } from 'react';
+import { Map } from 'lucide-react';
 import { useCanvasStore } from '../stores/canvasStore';
+import { BoardMinimap } from './BoardMinimap';
 
-export function ZoomControls() {
-  const { scale, setScale, setStagePos } = useCanvasStore();
+export function ZoomControls({
+  showMinimap,
+  onMinimapChange,
+}: {
+  showMinimap: boolean;
+  onMinimapChange: (open: boolean) => void;
+}) {
+  const scale = useCanvasStore((state) => state.scale);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const minimapId = useId();
 
-  const zoomIn = () => setScale(Math.min(scale * 1.2, 5));
-  const zoomOut = () => setScale(Math.max(scale / 1.2, 0.1));
+  const zoomIn = () => useCanvasStore.getState().setScale(Math.min(scale * 1.2, 5));
+  const zoomOut = () => useCanvasStore.getState().setScale(Math.max(scale / 1.2, 0.1));
 
   const resetZoom = () => {
-    setScale(1);
-    setStagePos({ x: 0, y: 0 });
+    useCanvasStore.setState({ scale: 1, stagePos: { x: 0, y: 0 } });
   };
 
   return (
-    <div className="absolute bottom-6 right-6 z-50 flex items-center bg-white rounded-xl shadow-lg border border-gray-200 p-1">
+    <div
+      className="absolute bottom-6 right-6 z-50 flex items-center bg-white rounded-xl shadow-lg border border-gray-200 p-1 max-[480px]:right-3"
+      onKeyDown={(event) => {
+        if (!showMinimap || event.key !== 'Escape') return;
+        event.preventDefault();
+        onMinimapChange(false);
+        toggle.current?.focus();
+      }}
+    >
+      {showMinimap && <BoardMinimap id={minimapId} />}
       <button
         onClick={zoomOut}
         aria-label="Уменьшить масштаб"
@@ -54,6 +73,18 @@ export function ZoomControls() {
           <line x1="12" y1="5" x2="12" y2="19"></line>
           <line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
+      </button>
+      <button
+        ref={toggle}
+        type="button"
+        aria-label="Миникарта"
+        aria-expanded={showMinimap}
+        aria-controls={showMinimap ? minimapId : undefined}
+        title={showMinimap ? 'Свернуть миникарту' : 'Открыть миникарту'}
+        className="grid h-10 w-10 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)] aria-expanded:bg-[var(--accent-soft)] aria-expanded:text-[var(--accent)]"
+        onClick={() => onMinimapChange(!showMinimap)}
+      >
+        <Map size={17} aria-hidden="true" />
       </button>
     </div>
   );

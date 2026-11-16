@@ -1836,6 +1836,130 @@ test('search the open board and jump to matching branches, document blocks and t
   }
 });
 
+test('navigate the board minimap with zoom, keyboard and a reader tap', async ({
+  page,
+  browser,
+  browserName,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `minimap-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Обзор большой доски');
+  const boardUrl = page.url();
+  const toggle = (tab) => tab.getByRole('button', { name: 'Миникарта', exact: true });
+  const region = (tab) => tab.getByRole('region', { name: 'Миникарта доски' });
+  const navigation = (tab) => region(tab).getByRole('button', { name: 'Навигация по миникарте' });
+  const outline = (tab) => region(tab).locator('.minimap-viewport');
+  const outlineStyle = (tab) => outline(tab).getAttribute('style');
+  await toggle(page).click();
+  await expect(outline(page)).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Будущий помощник' })).toBeHidden();
+  await navigation(page).press('Escape');
+  await expect(region(page)).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Будущий помощник' })).toBeVisible();
+  await expect(toggle(page)).toBeFocused();
+
+  await importExportFixture(page, [
+    {
+      id: 'far-document',
+      type: 'document',
+      x: 3500,
+      y: 1560,
+      width: 400,
+      height: 236,
+      color: '#35e789',
+      document: { title: 'Дальний документ', blocks: [] },
+    },
+  ]);
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  await expectSaved(page);
+  const original = await exportObjects(page);
+  await toggle(page).click();
+  await page.screenshot({ path: testInfo.outputPath('minimap-desktop.png') });
+  const before = await outlineStyle(page);
+  await page.getByRole('button', { name: 'Увеличить масштаб' }).click();
+  await expect.poll(() => outlineStyle(page)).not.toBe(before);
+  const zoomed = await outlineStyle(page);
+  await navigation(page).press('ArrowRight');
+  await expect.poll(() => outlineStyle(page)).not.toBe(zoomed);
+  const shifted = await outlineStyle(page);
+  await page.mouse.move(780, 360);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(960, 395, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  await expect.poll(() => outlineStyle(page)).not.toBe(shifted);
+  await expect(page.getByTitle('Сбросить масштаб')).toHaveText('120%');
+  expect(await exportObjects(page)).toEqual(original);
+
+  const mobile = { width: 360, height: 740 };
+  const touch = browserName === 'chromium';
+  const context = await browser.newContext({ viewport: mobile, hasTouch: touch });
+  try {
+    const reader = await context.newPage();
+    const email = `minimap-reader-${suffix}@example.test`;
+    await register(reader, app, email, 'Читатель');
+    const boardId = new URL(boardUrl).searchParams.get('board');
+    const { board } = await (
+      await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+    ).json();
+    const response = await page.request.post(
+      `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+      {
+        headers: { origin: app.origin },
+        data: { email, role: 'viewer' },
+      },
+    );
+    expect(response.ok()).toBeTruthy();
+    await reader.goto(boardUrl);
+    await expect(reader.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(toggle(reader)).toBeInViewport({ ratio: 1 });
+    if (touch) await toggle(reader).tap();
+    else await toggle(reader).click();
+    await expect(region(reader)).toBeInViewport({ ratio: 1 });
+
+    const findDocument = () =>
+      region(reader)
+        .locator('canvas')
+        .evaluate((canvas) => {
+          const { width, height } = canvas;
+          const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+          let count = 0;
+          let x = 0;
+          let y = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (
+              Math.abs(data[i] - 53) > 3 ||
+              Math.abs(data[i + 1] - 231) > 3 ||
+              Math.abs(data[i + 2] - 137) > 3 ||
+              data[i + 3] < 90
+            )
+              continue;
+            count++;
+            x += (i / 4) % width;
+            y += Math.floor(i / 4 / width);
+          }
+          return count ? { x: (x / count + 0.5) / width, y: (y / count + 0.5) / height } : null;
+        });
+    await expect.poll(findDocument).not.toBeNull();
+    const target = await findDocument();
+    const map = await navigation(reader).boundingBox();
+    await reader.screenshot({ path: testInfo.outputPath('minimap-mobile.png') });
+    const startingView = await outlineStyle(reader);
+    const point = { x: target.x * map.width, y: target.y * map.height };
+    if (touch) await navigation(reader).tap({ position: point });
+    else await navigation(reader).click({ position: point });
+    await expect.poll(() => outlineStyle(reader)).not.toBe(startingView);
+    await expect(reader.getByTitle('Сбросить масштаб')).toHaveText('100%');
+    await toggle(reader).click();
+    await reader.mouse.click(mobile.width / 2, mobile.height / 2);
+    const document = reader.getByRole('dialog', { name: 'Дальний документ' });
+    await expect(document).toBeVisible();
+    await expect(document.getByRole('button', { name: 'Добавить блок' })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test('use a mind map template, share edits and retain its branches in snapshots and JSON', async ({
   page,
   browser,

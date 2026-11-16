@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { TextEditor } from './components/TextEditor';
@@ -37,6 +37,7 @@ function App({
   const liveRole = useSyncExternalStore(subscribeToBoardRole, getBoardRole);
   const currentRole = liveRole === undefined ? role : liveRole;
   const readOnly = currentRole !== 'owner' && currentRole !== 'editor';
+  const [showMinimap, setShowMinimap] = useState(false);
 
   useEffect(() => {
     const user = getLocalUser();
@@ -82,14 +83,16 @@ function App({
       <TableEditor readOnly={readOnly} />
       <DocumentEditor readOnly={readOnly} />
       {!readOnly && <TextEditor />}
-      <ZoomControls />
+      <ZoomControls showMinimap={showMinimap} onMinimapChange={setShowMinimap} />
       <RemoteCursors />
-      <aside className="editor-assistant" aria-label="Будущий помощник">
-        <Sparkles size={17} />
-        <span>
-          Здесь будет помощник<small>Чат появится в будущем обновлении</small>
-        </span>
-      </aside>
+      {!showMinimap && (
+        <aside className="editor-assistant" aria-label="Будущий помощник">
+          <Sparkles size={17} />
+          <span>
+            Здесь будет помощник<small>Чат появится в будущем обновлении</small>
+          </span>
+        </aside>
+      )}
       {syncConfig.managed && <CommentsPanel role={currentRole} />}
 
       {!readOnly && contextMenu && (

@@ -3,6 +3,7 @@
 import { validateMindMap } from './mind-map.js';
 import { validateKanban } from './kanban.js';
 import { tableSize, validateTable } from './board-table.js';
+import { DOCUMENT_SIZE, validateDocument } from './board-document.js';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, isImageId } from './image-formats.js';
 
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
@@ -22,6 +23,7 @@ const types = new Set([
   'mindmap',
   'kanban',
   'table',
+  'document',
   'image',
 ]);
 const numberFields = [
@@ -114,6 +116,10 @@ export function validateBoardObject(value) {
   if (value.type === 'table') {
     result.table = validateTable(value.table);
     Object.assign(result, tableSize(result.table));
+  }
+  if (value.type === 'document') {
+    result.document = validateDocument(value.document);
+    Object.assign(result, DOCUMENT_SIZE);
   }
   if (value.type === 'image') {
     if (!isImageId(value.imageId)) throw new Error('Некорректная ссылка на изображение доски.');

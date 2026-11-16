@@ -6,6 +6,7 @@ import { visibleMindMapNodes } from '../src/lib/mind-map.js';
 import { cardsByColumn } from '../src/lib/kanban.js';
 import { projectBoardObject } from '../src/lib/structured-board.js';
 import { TABLE_PREVIEW_COLUMNS, TABLE_PREVIEW_ROWS } from '../src/lib/board-table.js';
+import { previewDocument } from '../src/lib/board-document.js';
 
 const MAX_COVERS = 64;
 const MAX_OBJECTS = 120;
@@ -76,6 +77,10 @@ async function renderData(pool, boardId, revision) {
               .map((row) => row.slice(0, TABLE_PREVIEW_COLUMNS)),
           },
         };
+      }
+      if (object.type === 'document') {
+        const { document, ...preview } = object;
+        return { ...preview, documentPreview: previewDocument(document) };
       }
       if (object.type !== 'arrow') return object;
       const { startObjectId, endObjectId, ...arrow } = object;

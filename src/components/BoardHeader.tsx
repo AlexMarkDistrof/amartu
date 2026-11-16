@@ -51,7 +51,8 @@ import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
 import { BoardImageExportDialog } from './BoardImageExportDialog';
 import { TableImportDialog } from './TableImportDialog';
 import { emptyTable, tableSize } from '../lib/board-table.js';
-import type { TableData } from '../types';
+import { DOCUMENT_SIZE, emptyDocument } from '../lib/board-document.js';
+import type { CanvasObject, TableData } from '../types';
 
 export function BoardHeader({
   readOnly = false,
@@ -241,12 +242,15 @@ export function BoardHeader({
     }
   }
 
-  function addTable(table: TableData, open = false) {
+  function placeStructuredObject(
+    content: Pick<CanvasObject, 'type' | 'width' | 'height' | 'table' | 'document'>,
+    open: boolean,
+  ) {
     const role = getBoardRole();
     if (readOnly || (role !== undefined && role !== 'owner' && role !== 'editor'))
-      throw new Error('Для добавления таблицы нужны права редактирования доски.');
+      throw new Error('Для добавления объекта нужны права редактирования доски.');
     const { scale, stagePos, select, setTool, setEditingId } = useCanvasStore.getState();
-    const { width, height } = tableSize(table);
+    const { width, height } = content;
     const id = generateUUID();
     let zIndex = 0;
     for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex + 1);
@@ -254,12 +258,9 @@ export function BoardHeader({
     ydoc.transact(() =>
       putBoardObject({
         id,
-        type: 'table',
-        table,
+        ...content,
         zIndex,
         color: '#eef2ff',
-        width,
-        height,
         x: (window.innerWidth / 2 - stagePos.x) / scale - width / 2,
         y: (window.innerHeight / 2 - stagePos.y) / scale - height / 2,
       }),
@@ -267,9 +268,25 @@ export function BoardHeader({
     undoManager.stopCapturing();
     setTool('select');
     select([id]);
-    setTableImportOpen(false);
     setEditingId(open ? id : null);
+  }
+
+  function addTable(table: TableData, open = false) {
+    placeStructuredObject({ type: 'table', table, ...tableSize(table) }, open);
+    setTableImportOpen(false);
     setMessage('Таблица добавлена на доску.');
+  }
+
+  function createDocument() {
+    try {
+      placeStructuredObject(
+        { type: 'document', document: emptyDocument(), ...DOCUMENT_SIZE },
+        true,
+      );
+      setMessage('Документ добавлен на доску.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Не удалось создать документ.');
+    }
   }
 
   function createEmptyTable() {
@@ -295,7 +312,7 @@ export function BoardHeader({
   };
 
   return (
-    <div className="editor-header" onContextMenu={canRename ? boardMenu.openContext : undefined}>
+    <div className="editor-header" onContextMenu={readOnly ? undefined : boardMenu.openContext}>
       <a
         className="board-back"
         href={dashboardUrl}
@@ -334,16 +351,19 @@ export function BoardHeader({
           }}
         />
       )}
-      {canRename && (
+      {!readOnly && (
         <BoardActions
           menu={boardMenu}
           title={title}
           className="header-text-button header-board-actions"
           actions={[
-            { label: 'Переименовать', run: () => setRenameOpen(true) },
+            ...(canRename ? [{ label: 'Переименовать', run: () => setRenameOpen(true) }] : []),
+            { label: 'Создать документ', run: createDocument },
             { label: 'Импорт таблицы', run: () => setTableImportOpen(true) },
             { label: 'Создать пустую таблицу', run: createEmptyTable },
-            { label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) },
+            ...(canRename
+              ? [{ label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) }]
+              : []),
           ]}
         />
       )}
@@ -449,7 +469,7 @@ export function BoardHeader({
           aria-label="Импорт таблицы"
           title="Импорт или создание таблицы"
           onClick={() => setTableImportOpen(true)}
-          className={`rounded-lg p-2 text-gray-500 hover:bg-gray-100 ${canRename ? 'max-[900px]:hidden' : ''}`}
+          className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 max-[900px]:hidden"
         >
           <FileSpreadsheet size={17} aria-hidden="true" />
         </button>

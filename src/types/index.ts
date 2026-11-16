@@ -31,6 +31,27 @@ export interface TableData {
   rows: string[][];
 }
 
+export type DocumentBlockKind =
+  'paragraph' | 'heading' | 'subheading' | 'bullet-list' | 'numbered-list' | 'link';
+
+export interface DocumentBlock {
+  id: string;
+  kind: DocumentBlockKind;
+  text: string;
+  href?: string;
+}
+
+export interface BoardDocument {
+  title: string;
+  blocks: DocumentBlock[];
+}
+
+export interface DocumentPreview {
+  title: string;
+  lines: { kind: DocumentBlockKind; text: string }[];
+  more: boolean;
+}
+
 export interface CanvasObject {
   id: string;
   type:
@@ -48,6 +69,7 @@ export interface CanvasObject {
     | 'mindmap'
     | 'kanban'
     | 'table'
+    | 'document'
     | 'image';
   x: number;
   y: number;
@@ -81,5 +103,7 @@ export interface CanvasObject {
   mindMapNodes?: MindMapNode[];
   kanban?: KanbanData;
   table?: TableData;
+  document?: BoardDocument;
+  documentPreview?: DocumentPreview;
   imageId?: string;
 }

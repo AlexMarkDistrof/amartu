@@ -253,7 +253,12 @@ export function SelectionMenu() {
     transform: 'translateX(-50%)',
   };
 
-  if (obj.type === 'kanban' || obj.type === 'table') {
+  if (obj.type === 'kanban' || obj.type === 'table' || obj.type === 'document') {
+    const labels = {
+      table: 'Открыть таблицу',
+      kanban: 'Открыть Канбан',
+      document: 'Открыть документ',
+    };
     return (
       <button
         type="button"
@@ -262,7 +267,7 @@ export function SelectionMenu() {
         disabled={obj.type === 'kanban' && obj.isLocked}
         onClick={() => setEditingId(obj.id)}
       >
-        {obj.type === 'table' ? 'Открыть таблицу' : 'Открыть Канбан'}
+        {labels[obj.type]}
       </button>
     );
   }

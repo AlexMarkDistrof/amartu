@@ -8,6 +8,7 @@ import { BoardObject } from '../components/BoardObject';
 import type { CanvasObject } from '../types';
 import { validateBoardObject } from './board-file.js';
 import { TABLE_PREVIEW_COLUMNS, TABLE_PREVIEW_ROWS } from './board-table.js';
+import { previewDocument } from './board-document.js';
 import { renderBoardSvg } from './board-svg';
 import { compressPagePixels, writeFramePdf, type FramePdfPage } from './frame-pdf';
 import { fetchBoardImage, imageDataUrl } from './board-assets';
@@ -67,6 +68,7 @@ function prepareObjects(objects: CanvasObject[], parseColor: ReturnType<typeof c
   let text = 0;
   return objects.map((value) => {
     const object = validateBoardObject(value);
+    const docLines = object.document ? previewDocument(object.document).lines : [];
     const tableCells =
       object.table?.rows
         .slice(0, TABLE_PREVIEW_ROWS)
@@ -77,12 +79,14 @@ function prepareObjects(objects: CanvasObject[], parseColor: ReturnType<typeof c
       (object.mindMapNodes?.length ?? 0) +
       (object.kanban?.columns.length ?? 0) +
       (object.kanban?.cards.length ?? 0) +
-      tableCells.length;
+      tableCells.length +
+      docLines.length;
     text +=
       (object.text?.length ?? 0) +
       (object.connectorLabel?.length ?? 0) +
       (object.tags?.reduce((length, tag) => length + tag.length, 0) ?? 0) +
-      tableCells.reduce((length, cell) => length + cell.length, 0);
+      tableCells.reduce((length, cell) => length + cell.length, 0) +
+      docLines.reduce((length, line) => length + line.text.length, 0);
     if (points > MAX_POINTS || details > MAX_DETAILS || text > MAX_TEXT)
       throw new Error(CONTENT_ERROR);
     object.color = parseColor(object.color, '#94a3b8');

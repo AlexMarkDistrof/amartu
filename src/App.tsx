@@ -18,6 +18,7 @@ import { useCanvasStore } from './stores/canvasStore';
 import { MindMapControls } from './components/MindMapControls';
 import { KanbanEditor } from './components/KanbanEditor';
 import { TableEditor } from './components/TableEditor';
+import { DocumentEditor } from './components/DocumentEditor';
 
 function App({
   title,
@@ -77,6 +78,7 @@ function App({
       {!readOnly && <MindMapControls />}
       <KanbanEditor readOnly={readOnly} />
       <TableEditor readOnly={readOnly} />
+      <DocumentEditor readOnly={readOnly} />
       {!readOnly && <TextEditor />}
       <ZoomControls />
       <RemoteCursors />

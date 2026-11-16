@@ -204,6 +204,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           obj.type !== 'mindmap' &&
           obj.type !== 'kanban' &&
           obj.type !== 'table' &&
+          obj.type !== 'document' &&
           !obj.isLocked
         ) {
           transformerRef.current.nodes([node]);
@@ -314,7 +315,9 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
 
     const object = targetObject(target);
     const viewerObject =
-      object && (object.type === 'kanban' || object.type === 'table') ? object.id : undefined;
+      object && (object.type === 'kanban' || object.type === 'table' || object.type === 'document')
+        ? object.id
+        : undefined;
     const start = canvasPoint(screenStart);
     let gesture: Gesture | undefined;
     if (event.button === 2 || (readOnly && (event.pointerType !== 'mouse' || viewerObject))) {

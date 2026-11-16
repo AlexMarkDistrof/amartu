@@ -25,10 +25,18 @@ export function TextEditor() {
   }, [editingId]);
 
   useEffect(() => {
-    if (editingId && (!obj || (obj.isLocked && obj.type !== 'table'))) setEditingId(null);
+    if (editingId && (!obj || (obj.isLocked && obj.type !== 'table' && obj.type !== 'document')))
+      setEditingId(null);
   }, [editingId, obj, setEditingId]);
 
-  if (!obj || obj.type === 'arrow' || obj.type === 'kanban' || obj.type === 'table') return null;
+  if (
+    !obj ||
+    obj.type === 'arrow' ||
+    obj.type === 'kanban' ||
+    obj.type === 'table' ||
+    obj.type === 'document'
+  )
+    return null;
 
   const handleBlur = () => {
     if (finished.current) return;

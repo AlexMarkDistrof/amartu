@@ -407,6 +407,180 @@ async function editText(page, x, y, text) {
   await expect(editor).toHaveCount(0);
 }
 
+test('create structured documents with safe links and collaborate by block', async ({
+  page,
+  app,
+  browser,
+}, testInfo) => {
+  const suffix = randomUUID();
+  const boardTitle = 'Редакция';
+  await register(page, app, `docs-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, boardTitle);
+  const editorUrl = page.url();
+  const boardId = new URL(editorUrl).searchParams.get('board');
+  await page.getByRole('button', { name: `Действия с доской «${boardTitle}»` }).click();
+  await page.getByRole('menuitem', { name: 'Создать документ', exact: true }).click();
+  const initialDialog = page.getByRole('dialog', { name: 'Документ', exact: true });
+  await initialDialog.getByRole('button', { name: 'Переименовать документ' }).click();
+  await initialDialog.getByLabel('Название документа').fill('План редакции');
+  await initialDialog.getByRole('button', { name: 'Сохранить название' }).click();
+  const dialogOn = (tab) => tab.getByRole('dialog', { name: 'План редакции', exact: true });
+  const document = dialogOn(page);
+  const openBlock = () =>
+    document.getByRole('button', { name: 'Добавить блок', exact: true }).click();
+  const saveBlock = (dialog = document) =>
+    dialog.getByRole('button', { name: 'Сохранить блок' }).click();
+  async function add(kind, text) {
+    await openBlock();
+    await document.getByLabel('Формат блока').selectOption(kind);
+    await document.getByLabel('Текст блока').fill(text);
+    await saveBlock();
+  }
+  await add('heading', 'Цель');
+  await openBlock();
+  await document.getByLabel('Формат блока').selectOption('link');
+  await document.getByLabel('Название ссылки').fill('Справка');
+  await document.getByLabel('Адрес ссылки').fill('file:///guide');
+  await saveBlock();
+  await expect(document.getByRole('alert')).toContainText('http:// или https://');
+  await expect(document.getByRole('link', { name: 'Справка' })).toHaveCount(0);
+  const linkRequests = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).hostname === 'example.test') linkRequests.push(request.url());
+  });
+  const safeUrl = 'https://example.test/guide?view=plan';
+  await document.getByLabel('Адрес ссылки').fill(safeUrl);
+  await saveBlock();
+  const link = document.getByRole('link', { name: 'Справка' });
+  await expect(link).toHaveAttribute('href', safeUrl);
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await add('subheading', 'Подготовка');
+  await add('bullet-list', 'Собрать данные\nОбсудить сроки');
+  await add('numbered-list', 'Черновик\nПроверка');
+  await add('paragraph', '<em>Скрытая строка</em> & текст');
+  await expect(document.getByRole('heading', { name: 'Цель' })).toBeVisible();
+  await expect(document.getByRole('heading', { name: 'Подготовка' })).toBeVisible();
+  await expect(document.locator('ul > li')).toHaveText(['Собрать данные', 'Обсудить сроки']);
+  await expect(document.locator('ol > li')).toHaveText(['Черновик', 'Проверка']);
+  await expect(document.getByText('<em>Скрытая строка</em> & текст')).toBeVisible();
+  await expect(document.locator('em')).toHaveCount(0);
+  expect(linkRequests).toEqual([]);
+
+  const context = page.context();
+  let referrer;
+  await context.route(safeUrl, async (route) => {
+    referrer = (await route.request().allHeaders()).referer;
+    await route.fulfill({ contentType: 'text/plain; charset=utf-8', body: 'Открытая справка' });
+  });
+  const opened = context.waitForEvent('page');
+  await link.click();
+  const destination = await opened;
+  try {
+    await expect(destination.getByText('Открытая справка')).toBeVisible();
+    expect(await destination.evaluate(() => window.opener === null)).toBe(true);
+    expect(referrer).toBeUndefined();
+  } finally {
+    await destination.close();
+    await context.unroute(safeUrl);
+  }
+
+  await document.getByRole('button', { name: 'Удалить блок 6', exact: true }).click();
+  await expect(document.getByText('<em>Скрытая строка</em> & текст')).toHaveCount(0);
+  await document.getByRole('button', { name: 'Отменить действие на доске' }).click();
+  await expect(document.getByText('<em>Скрытая строка</em> & текст')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('document-editor.png') });
+
+  await document.getByRole('button', { name: 'Закрыть документ' }).click();
+  await expectSaved(page);
+  const [object] = await exportObjects(page);
+  const peerContext = await browser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    const email = `docs-peer-${suffix}@example.test`;
+    await register(peer, app, email, 'Коллега');
+    const { board } = await (
+      await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+    ).json();
+    async function grant(role) {
+      const response = await page.request.post(
+        `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+        { headers: { origin: app.origin }, data: { email, role } },
+      );
+      expect(response.ok()).toBe(true);
+    }
+    const peerDocument = dialogOn(peer);
+    const clickDocument = () => peer.mouse.click(object.x + 50, object.y + 50);
+    await grant('viewer');
+    await peer.goto(editorUrl);
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(async () => {
+      await clickDocument();
+      await expect(peerDocument.getByRole('heading', { name: 'Цель' })).toBeVisible({
+        timeout: 650,
+      });
+    }).toPass({ timeout: 12000 });
+    await expect(peerDocument.getByRole('link', { name: 'Справка' })).toHaveAttribute(
+      'href',
+      safeUrl,
+    );
+    await expect(peerDocument.getByRole('button', { name: 'Добавить блок' })).toHaveCount(0);
+    await expect(
+      peer.getByRole('button', { name: `Действия с доской «${boardTitle}»` }),
+    ).toHaveCount(0);
+    await peerDocument.getByRole('button', { name: 'Закрыть документ' }).click();
+
+    await grant('editor');
+    await expectSaved(peer);
+    await clickDocument();
+    await peer.getByRole('button', { name: 'Открыть документ' }).click();
+    await page.getByRole('button', { name: 'Открыть документ' }).click();
+    await document.getByRole('button', { name: 'Изменить блок 1', exact: true }).click();
+    await document.getByLabel('Текст блока').fill('Общая цель');
+    await peerDocument.getByRole('button', { name: 'Изменить блок 3', exact: true }).click();
+    await peerDocument.getByLabel('Текст блока').fill('Этапы');
+    await Promise.all([saveBlock(), saveBlock(peerDocument)]);
+    for (const participant of [document, peerDocument]) {
+      await expect(participant.getByRole('heading', { name: 'Общая цель' })).toBeVisible();
+      await expect(participant.getByRole('heading', { name: 'Этапы' })).toBeVisible();
+    }
+    await peerDocument.getByRole('button', { name: 'Изменить блок 1', exact: true }).click();
+    await grant('viewer');
+    await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await expect(peerDocument).toBeHidden();
+  } finally {
+    await peerContext.close();
+  }
+
+  await document.getByRole('button', { name: 'Закрыть документ' }).click();
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  const [persisted] = await exportObjects(page);
+  expect(persisted.document.blocks).toEqual([
+    expect.objectContaining({ kind: 'heading', text: 'Общая цель' }),
+    expect.objectContaining({ kind: 'link', text: 'Справка', href: safeUrl }),
+    expect.objectContaining({ kind: 'subheading', text: 'Этапы' }),
+    expect.objectContaining({ kind: 'bullet-list' }),
+    expect.objectContaining({ kind: 'numbered-list' }),
+    expect.objectContaining({ kind: 'paragraph', text: '<em>Скрытая строка</em> & текст' }),
+  ]);
+  const cover = await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}/cover`);
+  const coverObject = (await cover.json()).objects[0];
+  expect(coverObject.document).toBeUndefined();
+  expect(coverObject.documentPreview.lines).toHaveLength(6);
+  expect(JSON.stringify(coverObject)).not.toContain(safeUrl);
+  expect(JSON.stringify(coverObject)).not.toContain('Скрытая строка');
+  await page.getByRole('button', { name: 'Экспорт изображения' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Экспорт изображения' });
+  await exportDialog.getByLabel('Формат').selectOption('svg');
+  const svg = (await downloadImage(page, exportDialog, 'SVG')).toString('utf8');
+  expect(svg).toContain('Справка');
+  expect(svg).not.toContain(safeUrl);
+  expect(svg).not.toContain('Скрытая строка');
+});
+
 test('import CSV as a collaborative table and show readers a read-only grid', async ({
   page,
   app,

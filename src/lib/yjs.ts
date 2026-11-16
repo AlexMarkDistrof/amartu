@@ -14,6 +14,13 @@ import {
 } from './kanban.js';
 import { projectBoardObject } from './structured-board.js';
 import {
+  DOCUMENTS_KEY,
+  DOCUMENT_SIZE,
+  changeDocument,
+  writeDocument,
+  type DocumentAction,
+} from './board-document.js';
+import {
   TABLES_KEY,
   changeTableCell,
   changeTableStructure,
@@ -40,7 +47,8 @@ export const objectsMap = ydoc.getMap<CanvasObject>('objects');
 export const mindMaps = ydoc.getMap<Y.Map<Y.Map<unknown>>>(MIND_MAPS_KEY);
 export const kanbans = ydoc.getMap<Y.Map<Y.Map<unknown>>>(KANBANS_KEY);
 export const tables = ydoc.getMap<Y.Map<unknown>>(TABLES_KEY);
-export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans, tables]);
+export const documents = ydoc.getMap<Y.Map<unknown>>(DOCUMENTS_KEY);
+export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans, tables, documents]);
 
 export function boardObjects() {
   return Array.from(objectsMap.values(), (object) => projectBoardObject(object, ydoc));
@@ -51,7 +59,7 @@ export function readBoardObject(id: string) {
 }
 
 export function putBoardObject(object: CanvasObject) {
-  const { mindMapNodes, kanban, table, ...data } = object;
+  const { mindMapNodes, kanban, table, document, documentPreview, ...data } = object;
   if (data.type === 'mindmap') {
     const map = new Y.Map<Y.Map<unknown>>();
     for (const node of mindMapNodes ?? [
@@ -77,6 +85,12 @@ export function putBoardObject(object: CanvasObject) {
     tables.set(data.id, map);
     Object.assign(data, tableSize(value));
   }
+  if (data.type === 'document' && document) {
+    const map = new Y.Map<unknown>();
+    writeDocument(map, document, () => new Y.Map<unknown>());
+    documents.set(data.id, map);
+    Object.assign(data, DOCUMENT_SIZE);
+  } else if (data.type === 'document') throw new Error('Отсутствует содержимое документа.');
   objectsMap.set(data.id, data);
 }
 
@@ -85,6 +99,7 @@ export function removeBoardObject(id: string) {
   if (mindMaps.has(id)) mindMaps.delete(id);
   if (kanbans.has(id)) kanbans.delete(id);
   if (tables.has(id)) tables.delete(id);
+  if (documents.has(id)) documents.delete(id);
 }
 
 export function clearBoardObjects() {
@@ -92,6 +107,21 @@ export function clearBoardObjects() {
   mindMaps.clear();
   kanbans.clear();
   tables.clear();
+  documents.clear();
+}
+
+export function updateDocument(id: string, action: DocumentAction) {
+  if (!canSave()) throw new Error('Для изменения документа нужны права редактирования.');
+  const object = objectsMap.get(id);
+  const map = documents.get(id);
+  if (object?.type !== 'document' || object.isLocked || !(map instanceof Y.Map))
+    throw new Error('Документ недоступен для редактирования.');
+  undoManager.stopCapturing();
+  try {
+    ydoc.transact(() => changeDocument(map, action, () => new Y.Map<unknown>()));
+  } finally {
+    undoManager.stopCapturing();
+  }
 }
 
 function editTable(id: string, change: (map: Y.Map<unknown>) => void) {

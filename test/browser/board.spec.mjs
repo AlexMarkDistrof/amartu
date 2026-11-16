@@ -3056,6 +3056,125 @@ test('align selected objects from both canvas menus and undo in one step', async
   expect(await exportObjects(page)).toEqual(original);
 });
 
+test('align a group with structured objects and format its shapes as one selection', async ({
+  page,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `group-align-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Выравнивание групп');
+  const groupId = randomUUID();
+  const lockedGroup = randomUUID();
+  const rect = (id, x, y, groupId, extra = {}) => ({
+    id,
+    x,
+    y,
+    width: 110,
+    height: 70,
+    zIndex: 1,
+    type: 'rect',
+    color: '#dc2626',
+    text: id,
+    groupId,
+    ...extra,
+  });
+  const objects = [
+    rect('A', 260, 330, groupId, { type: 'sticky', color: '#eab308' }),
+    rect('B', 470, 430, groupId, { isTransparent: true }),
+    rect('C', 750, 230, undefined, {
+      type: 'kanban',
+      kanban: {
+        columns: [{ id: 'todo', title: 'К выполнению', order: 0, limit: null }],
+        cards: [],
+      },
+    }),
+    rect('D', 280, 650, lockedGroup),
+    rect('E', 500, 650, lockedGroup, { isLocked: true }),
+    rect('Карта', 1000, 430, undefined, {
+      type: 'mindmap',
+      mindMapNodes: [
+        { id: 'root', parentId: null, order: 0, text: 'Центр', style: 'round', collapsed: false },
+      ],
+    }),
+    rect('Связь', 360, 360, undefined, {
+      type: 'arrow',
+      points: [0, 0, 350, -100],
+      startObjectId: 'A',
+      endObjectId: 'C',
+    }),
+  ];
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'group-alignment.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects })),
+  });
+  await expect(page.getByText('Добавлено объектов — 7.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  await expectSaved(page);
+  const original = await exportObjects(page);
+  const item = (items, text) => items.find((object) => object.text === text);
+  const align = page.getByRole('group', { name: 'Выравнивание объектов' });
+  const selection = page.getByRole('group', { name: 'Действия с выделением' });
+  const fill = selection.getByRole('button', { name: 'Цвет заливки выделения' });
+  const undo = page.getByTitle('Отменить (Ctrl+Z)');
+
+  await page.mouse.click(290, 365);
+  await expect(align).toHaveCount(0);
+  await selection.getByRole('button', { name: 'Группы и слои' }).click();
+  await expect(page.getByText('Выбрано объектов — 2 в одной группе.')).toBeVisible();
+  await page.getByRole('button', { name: 'Закрыть группы и слои' }).click();
+  await fill.click();
+  await page.screenshot({ path: testInfo.outputPath('selection-fill.png') });
+  await selection.getByRole('button', { name: 'Цвет заливки #bfdbfe' }).click();
+  const filled = await exportObjects(page);
+  for (const name of ['A', 'B']) {
+    expect(item(filled, name)).toEqual({
+      ...item(original, name),
+      color: '#bfdbfe',
+      isTransparent: false,
+    });
+  }
+  expect(item(filled, 'C')).toEqual(item(original, 'C'));
+  await undo.click();
+  expect(await exportObjects(page)).toEqual(original);
+
+  await page.keyboard.down('Shift');
+  await page.mouse.click(795, 255);
+  await page.keyboard.up('Shift');
+  await expect(fill).toHaveCount(0);
+  await align.getByRole('button', { name: 'По верхнему краю' }).click();
+  await expectSaved(page);
+  const aligned = await exportObjects(page);
+  expect(item(aligned, 'A')).toEqual({ ...item(original, 'A'), y: 230 });
+  expect(item(aligned, 'B')).toEqual({ ...item(original, 'B'), y: 330 });
+  expect(item(aligned, 'C')).toEqual(item(original, 'C'));
+  expect(item(aligned, 'Связь')).toMatchObject({
+    startObjectId: item(aligned, 'A').id,
+    endObjectId: item(aligned, 'C').id,
+  });
+  await undo.click();
+  expect(await exportObjects(page)).toEqual(original);
+
+  await page.mouse.click(290, 365);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(1050, 450);
+  await page.keyboard.up('Shift');
+  await align.getByRole('button', { name: 'По левому краю' }).click();
+  const map = (items) => items.find((object) => object.type === 'mindmap');
+  expect(map(await exportObjects(page))).toEqual({ ...map(original), x: 260 });
+  await undo.click();
+  expect(await exportObjects(page)).toEqual(original);
+
+  await page.mouse.click(310, 680);
+  await expect(selection).toBeVisible();
+  await expect(fill).toHaveCount(0);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(795, 255);
+  await page.keyboard.up('Shift');
+  await expect(align).toHaveCount(0);
+  expect(await exportObjects(page)).toEqual(original);
+});
+
 async function touchInput(page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

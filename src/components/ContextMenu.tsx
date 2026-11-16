@@ -8,7 +8,8 @@ import {
   undoManager,
   ydoc,
 } from '../lib/yjs';
-import { alignmentActions, canAlign } from '../lib/board-align';
+import { alignmentActions, alignmentTargets } from '../lib/board-align';
+import { groupSelection } from '../lib/board-groups.js';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
 
 interface Props {
@@ -22,8 +23,9 @@ interface Props {
 export function ContextMenu({ x, y, onClose, onOpenTemplates, onOpenArrangement }: Props) {
   const { selectedIds, select } = useCanvasStore();
   const objects = useCanvasObjects();
-  const selected = new Set(selectedIds);
-  const alignable = objects.filter((object) => selected.has(object.id) && canAlign(object));
+  const selected = new Set(groupSelection(selectedIds, objects));
+  const showAlignment =
+    alignmentTargets(objects.filter((object) => selected.has(object.id))).length >= 2;
 
   useEffect(() => {
     const handleClick = () => onClose();
@@ -57,7 +59,7 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates, onOpenArrangement 
     <div
       className="absolute z-[90] bg-white rounded-lg shadow-xl border border-gray-200 py-1 w-52 max-w-[calc(100vw-16px)] overflow-auto text-sm animate-in fade-in zoom-in duration-150"
       style={{
-        top: Math.max(8, Math.min(y, window.innerHeight - (alignable.length >= 2 ? 330 : 154))),
+        top: Math.max(8, Math.min(y, window.innerHeight - (showAlignment ? 330 : 154))),
         left: Math.max(8, Math.min(x, window.innerWidth - 216)),
         maxHeight: 'calc(100dvh - 16px)',
       }}
@@ -68,7 +70,7 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates, onOpenArrangement 
           <div className="px-3 py-1.5 text-xs text-gray-400 font-semibold uppercase tracking-wider">
             Действия
           </div>
-          {alignable.length >= 2 && (
+          {showAlignment && (
             <details className="border-b border-gray-200">
               <summary className="cursor-pointer px-3 py-2 text-gray-700">Выровнять</summary>
               {alignmentActions.map(([key, label]) => (

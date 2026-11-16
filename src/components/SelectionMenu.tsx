@@ -21,6 +21,8 @@ import {
   Square,
   Check,
   SlidersHorizontal,
+  Layers,
+  PaintBucket,
   AlignHorizontalJustifyStart,
   AlignHorizontalJustifyCenter,
   AlignHorizontalJustifyEnd,
@@ -31,6 +33,7 @@ import {
 import { useCanvasStore } from '../stores/canvasStore';
 import {
   alignSelection,
+  changeSelectionFill,
   objectsMap,
   nextBoardZIndex,
   awareness,
@@ -46,39 +49,14 @@ import { useCanvasObjects } from '../hooks/useCanvasObjects';
 import type { CanvasObject } from '../types';
 import { connectorGeometry } from '../lib/connectors.js';
 import { ConnectorFormatting } from './ConnectorFormatting';
-import { objectTextColor } from '../lib/board-appearance';
-import { alignmentActions, canAlign, objectBounds, selectionBounds } from '../lib/board-align';
-
-const COLORS = [
-  '#fef08a',
-  '#bbf7d0',
-  '#bfdbfe',
-  '#fbcfe8',
-  '#e5e7eb',
-  '#fecaca',
-  '#fed7aa',
-  '#a7f3d0',
-  '#fde047',
-  '#86efac',
-  '#93c5fd',
-  '#f9a8d4',
-  '#d1d5db',
-  '#fca5a5',
-  '#fdba74',
-  '#6ee7b7',
-  '#ffffff',
-  '#000000',
-  '#ef4444',
-  '#f97316',
-  '#f59e0b',
-  '#10b981',
-  '#3b82f6',
-  '#6366f1',
-  '#ddd6fe',
-  '#bae6fd',
-  '#fed7e2',
-  '#bbf7ea',
-];
+import { canChangeFill, objectColors, objectTextColor } from '../lib/board-appearance';
+import {
+  alignmentActions,
+  alignmentTargets,
+  objectBounds,
+  selectionBounds,
+} from '../lib/board-align';
+import { groupSelection } from '../lib/board-groups.js';
 
 const corners = [0, 4, 8, 16, 24, 32];
 const objectSizes = [120, 150, 220, 320];
@@ -99,6 +77,7 @@ type PopoverType =
   | 'fontSize'
   | 'textColor'
   | 'fillColor'
+  | 'selectionFill'
   | 'appearance'
   | 'tags'
   | 'emoji'
@@ -107,7 +86,7 @@ type PopoverType =
   | 'more'
   | null;
 
-export function SelectionMenu() {
+export function SelectionMenu({ onOpenArrangement }: { onOpenArrangement: () => void }) {
   const objects = useCanvasObjects();
   const { selectedIds, select, scale, stagePos, contextMenu, setEditingId } = useCanvasStore();
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
@@ -140,39 +119,102 @@ export function SelectionMenu() {
   }, []);
 
   if (selectedIds.length > 1 && !contextMenu) {
-    const ids = new Set(selectedIds);
-    const selected = objects.filter((object) => ids.has(object.id) && canAlign(object));
+    const ids = new Set(groupSelection(selectedIds, objects));
+    const selected = objects.filter((object) => ids.has(object.id));
     if (selected.length < 2) return null;
     const bounds = selectionBounds(selected.map(objectBounds));
+    const showAlignment = alignmentTargets(selected).length >= 2;
+    const showFill = selected.every(canChangeFill);
+    const paletteOpen = activePopover === 'selectionFill';
     const centerX = stagePos.x + ((bounds.left + bounds.right) / 2) * scale;
+    const top = Math.max(
+      82,
+      Math.min(window.innerHeight - 54, stagePos.y + bounds.top * scale - 52),
+    );
+    const controlStyle =
+      'flex h-9 w-8 items-center justify-center rounded-lg text-gray-700 hover:bg-gray-100';
     return (
       <div
+        ref={menuRef}
         role="group"
-        aria-label="Выравнивание объектов"
-        className="absolute z-50 flex -translate-x-1/2 gap-1 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg"
+        aria-label="Действия с выделением"
+        className="absolute z-50 flex -translate-x-1/2 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg"
         style={{
-          left: Math.max(120, Math.min(window.innerWidth - 120, centerX)),
-          top: Math.max(
-            82,
-            Math.min(window.innerHeight - 54, stagePos.y + bounds.top * scale - 52),
-          ),
+          left: Math.max(142, Math.min(window.innerWidth - 142, centerX)),
+          top,
         }}
       >
-        {alignmentActions.map(([action, label]) => {
-          const Icon = alignmentIcons[action];
-          return (
-            <button
-              type="button"
-              key={action}
-              title={label}
-              aria-label={label}
-              onClick={() => alignSelection(selectedIds, action)}
-              className="flex h-9 w-8 items-center justify-center rounded-lg text-gray-700 hover:bg-gray-100"
-            >
-              <Icon size={17} aria-hidden="true" />
-            </button>
-          );
-        })}
+        {showAlignment && (
+          <div
+            role="group"
+            aria-label="Выравнивание объектов"
+            className="flex border-r border-gray-200 pr-1"
+          >
+            {alignmentActions.map(([action, label]) => {
+              const Icon = alignmentIcons[action];
+              return (
+                <button
+                  type="button"
+                  key={action}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => alignSelection(selectedIds, action)}
+                  className={controlStyle}
+                >
+                  <Icon size={17} aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {showFill && (
+          <button
+            type="button"
+            title="Цвет заливки выделения"
+            aria-label="Цвет заливки выделения"
+            aria-expanded={paletteOpen}
+            className={controlStyle}
+            onClick={() => setActivePopover(paletteOpen ? null : 'selectionFill')}
+          >
+            <PaintBucket size={17} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          title="Группы и слои"
+          aria-label="Группы и слои"
+          className={controlStyle}
+          onClick={() => {
+            setActivePopover(null);
+            onOpenArrangement();
+          }}
+        >
+          <Layers size={17} aria-hidden="true" />
+        </button>
+        {showFill && paletteOpen && (
+          <div
+            role="group"
+            aria-label="Палитра заливки выделения"
+            className={`absolute left-1/2 grid w-[266px] -translate-x-1/2 grid-cols-7 gap-1 rounded-xl border border-gray-200 bg-white p-2 shadow-xl ${top > window.innerHeight - 230 ? 'bottom-full mb-2' : 'top-full mt-2'}`}
+          >
+            {objectColors.map((color) => (
+              <button
+                type="button"
+                key={color}
+                aria-label={`Цвет заливки ${color}`}
+                aria-pressed={selected.every(
+                  (object) => !object.isTransparent && object.color === color,
+                )}
+                className="h-8 w-8 rounded-md border border-gray-200 hover:border-blue-500 aria-pressed:ring-2 aria-pressed:ring-blue-500"
+                style={{ backgroundColor: color }}
+                onClick={() => {
+                  changeSelectionFill(selectedIds, color);
+                  setActivePopover(null);
+                }}
+              />
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -458,7 +500,7 @@ export function SelectionMenu() {
             <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 bg-white p-3 rounded-xl shadow-xl border border-gray-200 w-[260px] z-50">
               <div className="text-xs font-semibold text-gray-500 mb-2 uppercase">Цвет текста</div>
               <div className="grid grid-cols-6 gap-2">
-                {COLORS.map((c) => (
+                {objectColors.map((c) => (
                   <button
                     key={c}
                     aria-label={`Цвет текста ${c}`}
@@ -492,7 +534,7 @@ export function SelectionMenu() {
           {activePopover === 'fillColor' && (
             <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 bg-white p-3 rounded-xl shadow-xl border border-gray-200 w-[260px] z-50">
               <div className="grid grid-cols-6 gap-2 mb-3">
-                {COLORS.map((c) => (
+                {objectColors.map((c) => (
                   <button
                     key={c}
                     aria-label={`Цвет фона ${c}`}

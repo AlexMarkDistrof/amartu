@@ -13,14 +13,6 @@ export const alignmentActions: readonly (readonly [Alignment, string])[] = [
   ['bottom', 'По нижнему краю'],
 ];
 
-export function canAlign(object: CanvasObject | undefined): object is CanvasObject {
-  return Boolean(
-    object &&
-    !object.isLocked &&
-    !['arrow', 'pen', 'frame', 'mindmap', 'kanban'].includes(object.type),
-  );
-}
-
 export function objectBounds(object: CanvasObject) {
   if (object.type === 'mindmap') return mindMapBounds(object);
   if (object.type === 'kanban') {
@@ -49,26 +41,49 @@ export function selectionBounds(boxes: ReturnType<typeof objectBounds>[]) {
   }));
 }
 
-export function alignObjects(objects: CanvasObject[], alignment: Alignment): CanvasObject[] {
-  if (objects.length < 2) return objects;
-  const boxes = objects.map(objectBounds);
+export function alignmentTargets(objects: CanvasObject[]) {
+  const targets = new Map<string, CanvasObject[]>();
+  for (const object of objects) {
+    const key = object.groupId ? `group:${object.groupId}` : `object:${object.id}`;
+    const members = targets.get(key);
+    if (members) members.push(object);
+    else targets.set(key, [object]);
+  }
+  return Array.from(targets.values()).filter((members) =>
+    members.every((object) => !object.isLocked && !['arrow', 'pen', 'frame'].includes(object.type)),
+  );
+}
+
+export function alignObjects(objects: CanvasObject[], alignment: Alignment) {
+  const targets = alignmentTargets(objects);
+  if (targets.length < 2) return [];
+  const boxes = targets.map((members) => selectionBounds(members.map(objectBounds)));
   const { left, right, top, bottom } = selectionBounds(boxes);
 
-  return objects.map((object, index) => {
+  return targets.flatMap((members, index) => {
     const box = boxes[index];
+    let dx = 0;
+    let dy = 0;
     switch (alignment) {
       case 'left':
-        return { ...object, x: object.x + (left - box.left) };
+        dx = left - box.left;
+        break;
       case 'center-x':
-        return { ...object, x: object.x + (left + right - box.left - box.right) / 2 };
+        dx = (left + right - box.left - box.right) / 2;
+        break;
       case 'right':
-        return { ...object, x: object.x + (right - box.right) };
+        dx = right - box.right;
+        break;
       case 'top':
-        return { ...object, y: object.y + (top - box.top) };
+        dy = top - box.top;
+        break;
       case 'center-y':
-        return { ...object, y: object.y + (top + bottom - box.top - box.bottom) / 2 };
+        dy = (top + bottom - box.top - box.bottom) / 2;
+        break;
       case 'bottom':
-        return { ...object, y: object.y + (bottom - box.bottom) };
+        dy = bottom - box.bottom;
+        break;
     }
+    return dx || dy ? members.map(({ id, x, y }) => ({ id, x: x + dx, y: y + dy })) : [];
   });
 }

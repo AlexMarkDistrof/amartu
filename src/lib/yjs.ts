@@ -3,7 +3,8 @@ import { WebsocketProvider } from 'y-websocket';
 import type { CanvasObject } from '../types';
 import { syncConfig } from './config';
 import { STORAGE_MESSAGE, encodeStorageMessage, readStoragePayload } from './storage-protocol.js';
-import { alignObjects, canAlign, type Alignment } from './board-align';
+import { alignObjects, type Alignment } from './board-align';
+import { canChangeFill, objectColors } from './board-appearance';
 import {
   changeKanban,
   createKanban,
@@ -297,11 +298,27 @@ export function toggleCheckbox(id: string) {
   undoManager.stopCapturing();
 }
 
-export function alignSelection(ids: string[], alignment: Alignment) {
-  const current = ids.map(readBoardObject).filter(canAlign);
-  const updates = alignObjects(current, alignment).filter(
-    (object, index) => object.x !== current[index].x || object.y !== current[index].y,
+function selectedObjectIds(ids: string[]) {
+  const selected = new Set(ids.filter((id) => objectsMap.has(id)));
+  const groups = new Set(
+    Array.from(selected, (id) => objectGroups.get(id))
+      .filter(isGroupId)
+      .map((id) => id.toLowerCase()),
   );
+  if (groups.size) {
+    for (const [id, group] of objectGroups)
+      if (isGroupId(group) && groups.has(group.toLowerCase()) && objectsMap.has(id))
+        selected.add(id);
+  }
+  return selected;
+}
+
+export function alignSelection(ids: string[], alignment: Alignment) {
+  if (!canSave()) return;
+  const current = Array.from(selectedObjectIds(ids), readBoardObject).filter(
+    (object): object is CanvasObject => Boolean(object),
+  );
+  const updates = alignObjects(current, alignment);
   if (!updates.length) return;
   undoManager.stopCapturing();
   ydoc.transact(() =>
@@ -310,6 +327,21 @@ export function alignSelection(ids: string[], alignment: Alignment) {
       if (object) objectsMap.set(id, { ...object, x, y });
     }),
   );
+  undoManager.stopCapturing();
+}
+
+export function changeSelectionFill(ids: string[], color: string) {
+  if (!canSave() || !objectColors.includes(color)) return;
+  const current = Array.from(selectedObjectIds(ids), (id) => objectsMap.get(id)!);
+  if (current.length < 2 || !current.every(canChangeFill)) return;
+  const updates = current.filter((object) => object.color !== color || object.isTransparent);
+  if (!updates.length) return;
+  undoManager.stopCapturing();
+  ydoc.transact(() => {
+    for (const object of updates) {
+      objectsMap.set(object.id, { ...object, color, isTransparent: false });
+    }
+  });
   undoManager.stopCapturing();
 }
 

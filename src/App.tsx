@@ -80,7 +80,7 @@ function App({
       />
       {!readOnly && <Toolbar />}
       <SyncStatus />
-      {!readOnly && <SelectionMenu />}
+      {!readOnly && <SelectionMenu onOpenArrangement={() => setArrangementOpen(true)} />}
       {!readOnly && <MindMapControls />}
       <MindMapLinksDialog readOnly={readOnly} />
       <KanbanEditor readOnly={readOnly} />

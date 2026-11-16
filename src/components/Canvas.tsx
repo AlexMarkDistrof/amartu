@@ -15,6 +15,7 @@ import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
 import {
   objectsMap,
+  nextBoardZIndex,
   readBoardObject,
   undoManager,
   awareness,
@@ -31,6 +32,7 @@ import {
   type Point,
 } from '../hooks/useCanvasPointers';
 import { connectorGeometry } from '../lib/connectors.js';
+import { groupSelection, remapGroupIds } from '../lib/board-groups.js';
 import { moveObjects, moveSelection, type MoveSelection } from '../lib/board-move.js';
 import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import { useTheme } from './ThemeProvider';
@@ -231,12 +233,14 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       if (readOnly || editingId || ignoresBoardShortcut(e) || gestureRef.current) return;
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
+        undoManager.stopCapturing();
         ydoc.transact(() =>
           selectedIds.forEach((id) => {
             const obj = objectsMap.get(id);
             if (obj && !obj.isLocked) removeBoardObject(id);
           }),
         );
+        undoManager.stopCapturing();
         select([]);
       }
 
@@ -262,22 +266,47 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
           if (e.shiftKey) undoManager.redo();
           else undoManager.undo();
         }
-        if (e.code === 'KeyC' && selectedIds.length === 1) {
-          const obj = readBoardObject(selectedIds[0]);
-          if (obj && !obj.isLocked) setClipboard(obj);
+        if (e.code === 'KeyC' && selectedIds.length) {
+          const selection = new Set(selectedIds);
+          const copy = objects.filter((object) => selection.has(object.id));
+          if (
+            copy.length &&
+            copy.every(
+              (item) =>
+                !item.isLocked &&
+                (item.type !== 'table' || item.table) &&
+                (item.type !== 'document' || item.document),
+            )
+          )
+            setClipboard(copy);
         }
         if (e.code === 'KeyV' && clipboard) {
-          const maxZ = objects.length > 0 ? Math.max(...objects.map((o) => o.zIndex)) : 0;
-          const newObj = {
-            ...clipboard,
-            id: generateUUID(),
-            x: clipboard.x + 20,
-            y: clipboard.y + 20,
-            zIndex: maxZ + 1,
+          const nextZ = nextBoardZIndex(1);
+          const ids = new Map(clipboard.map(({ id }) => [id, generateUUID()]));
+          const groups = remapGroupIds(clipboard, generateUUID);
+          const copies = clipboard.map((object, index) => ({
+            ...object,
+            id: ids.get(object.id)!,
+            x: object.x + 20,
+            y: object.y + 20,
+            zIndex: nextZ + index,
             isLocked: false,
-          };
-          ydoc.transact(() => putBoardObject(newObj));
-          select([newObj.id]);
+            groupId: object.groupId ? groups.get(object.groupId) : undefined,
+            startObjectId: object.startObjectId
+              ? (ids.get(object.startObjectId) ?? object.startObjectId)
+              : undefined,
+            endObjectId: object.endObjectId
+              ? (ids.get(object.endObjectId) ?? object.endObjectId)
+              : undefined,
+            mindMapNodes: object.mindMapNodes?.map((node) => ({
+              ...node,
+              linkedObjectIds: node.linkedObjectIds?.map((target) => ids.get(target) ?? target),
+            })),
+          }));
+          undoManager.stopCapturing();
+          ydoc.transact(() => copies.forEach(putBoardObject));
+          undoManager.stopCapturing();
+          select(copies.map(({ id }) => id));
         }
       }
     };
@@ -403,12 +432,20 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
         if (!object || object.isLocked) break;
         if (!gesture.drag) {
           const currentSelection = useCanvasStore.getState().selectedIds;
+          const selection = groupSelection(
+            currentSelection.includes(gesture.id) ? currentSelection : [gesture.id],
+            objects,
+          );
           gesture.drag = {
-            ...moveSelection(gesture.id, currentSelection, objectsMap, objects),
+            ...moveSelection(gesture.id, selection, objectsMap, objects),
             anchorId: gesture.id,
             delta: { x: 0, y: 0 },
           };
-          if (!currentSelection.includes(gesture.id)) select([gesture.id]);
+          if (
+            selection.length !== currentSelection.length ||
+            !currentSelection.includes(gesture.id)
+          )
+            select(selection);
         }
         gesture.drag.delta = { x: dx, y: dy };
         previewDrag(
@@ -469,7 +506,19 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     const object = objectsMap.get(id);
     if (!object) return;
     const target = stageRef.current?.getIntersection(screen);
-    if (object.type === 'mindmap' && !event.shiftKey && !object.isLocked) {
+    const selection = groupSelection([id], objects);
+    const lastTap = previousTap.current;
+    const doubleObjectTap =
+      lastTap?.id === id &&
+      lastTap.type === event.pointerType &&
+      event.timeStamp - lastTap.time < 450 &&
+      Math.hypot(lastTap.point.x - screen.x, lastTap.point.y - screen.y) < 24;
+    if (
+      object.type === 'mindmap' &&
+      !event.shiftKey &&
+      !object.isLocked &&
+      (selection.length < 2 || doubleObjectTap)
+    ) {
       const prefix = `${id}:branch:`;
       const branch = target?.findAncestor('.mindmap-branch', true)?.id();
       const nodeId = branch?.startsWith(prefix) ? branch.slice(prefix.length) : MIND_MAP_ROOT;
@@ -510,7 +559,6 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       toggleCheckbox(id);
       return;
     }
-    const previous = previousTap.current;
     if (
       !event.shiftKey &&
       !object.isLocked &&
@@ -518,10 +566,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       object.type !== 'pen' &&
       object.type !== 'mindmap' &&
       object.type !== 'image' &&
-      previous?.id === id &&
-      previous.type === event.pointerType &&
-      event.timeStamp - previous.time < 450 &&
-      Math.hypot(previous.point.x - screen.x, previous.point.y - screen.y) < 24
+      doubleObjectTap
     ) {
       previousTap.current = null;
       // #ENG Focus the editor within the tap so mobile browsers can open the software keyboard.
@@ -537,7 +582,11 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       : { id, type: event.pointerType, time: event.timeStamp, point: screen };
     const ids = useCanvasStore.getState().selectedIds;
     select(
-      event.shiftKey ? (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]) : [id],
+      event.shiftKey
+        ? ids.includes(id)
+          ? ids.filter((item) => !selection.includes(item))
+          : [...new Set([...ids, ...selection])]
+        : selection,
     );
   }
 
@@ -566,7 +615,8 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       } else if (!readOnly && gesture.contextMenu) {
         const target = targetObject(stageRef.current?.getIntersection(screen) ?? null);
         if (!target) select([]);
-        else if (!state.selectedIds.includes(target.id)) select([target.id]);
+        else if (!state.selectedIds.includes(target.id))
+          select(groupSelection([target.id], objects));
         setContextMenu({ x: event.clientX, y: event.clientY });
       } else if (!readOnly) {
         select([]);
@@ -579,25 +629,28 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
       if (distance < DRAG_THRESHOLD) return;
       const region = boundsBetween(start, point);
       select(
-        objects
-          .filter((object) => {
-            const { left, right, top, bottom } =
-              object.type === 'mindmap'
-                ? mindMapBounds(object)
-                : {
-                    left: object.x,
-                    right: object.x + object.width,
-                    top: object.y,
-                    bottom: object.y + object.height,
-                  };
-            return (
-              left <= region.x + region.w &&
-              right >= region.x &&
-              top <= region.y + region.h &&
-              bottom >= region.y
-            );
-          })
-          .map((object) => object.id),
+        groupSelection(
+          objects
+            .filter((object) => {
+              const { left, right, top, bottom } =
+                object.type === 'mindmap'
+                  ? mindMapBounds(object)
+                  : {
+                      left: object.x,
+                      right: object.x + object.width,
+                      top: object.y,
+                      bottom: object.y + object.height,
+                    };
+              return (
+                left <= region.x + region.w &&
+                right >= region.x &&
+                top <= region.y + region.h &&
+                bottom >= region.y
+              );
+            })
+            .map((object) => object.id),
+          objects,
+        ),
       );
       return;
     }
@@ -680,10 +733,9 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     }
 
     const id = generateUUID();
-    let zIndex = -1;
-    for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex);
+    const zIndex = nextBoardZIndex();
     undoManager.stopCapturing();
-    ydoc.transact(() => putBoardObject({ ...shape, id, zIndex: zIndex + 1 }));
+    ydoc.transact(() => putBoardObject({ ...shape, id, zIndex }));
     undoManager.stopCapturing();
     if (shape.type === 'mindmap') {
       state.setTool('select');

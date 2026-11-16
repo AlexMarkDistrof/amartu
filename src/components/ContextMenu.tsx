@@ -16,9 +16,10 @@ interface Props {
   y: number;
   onClose: () => void;
   onOpenTemplates: () => void;
+  onOpenArrangement: () => void;
 }
 
-export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
+export function ContextMenu({ x, y, onClose, onOpenTemplates, onOpenArrangement }: Props) {
   const { selectedIds, select } = useCanvasStore();
   const objects = useCanvasObjects();
   const selected = new Set(selectedIds);
@@ -56,7 +57,7 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
     <div
       className="absolute z-[90] bg-white rounded-lg shadow-xl border border-gray-200 py-1 w-52 max-w-[calc(100vw-16px)] overflow-auto text-sm animate-in fade-in zoom-in duration-150"
       style={{
-        top: Math.max(8, Math.min(y, window.innerHeight - (alignable.length >= 2 ? 298 : 122))),
+        top: Math.max(8, Math.min(y, window.innerHeight - (alignable.length >= 2 ? 330 : 154))),
         left: Math.max(8, Math.min(x, window.innerWidth - 216)),
         maxHeight: 'calc(100dvh - 16px)',
       }}
@@ -85,6 +86,16 @@ export function ContextMenu({ x, y, onClose, onOpenTemplates }: Props) {
               ))}
             </details>
           )}
+          <button
+            type="button"
+            className="w-full text-left px-3 py-2 text-gray-700 hover:bg-gray-50"
+            onClick={() => {
+              onOpenArrangement();
+              onClose();
+            }}
+          >
+            Группы и слои
+          </button>
           <button
             onClick={handleDelete}
             className="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600 transition-colors"

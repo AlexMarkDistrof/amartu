@@ -29,7 +29,7 @@ interface CanvasState {
   mindMapLinks: MindMapBranchRef | null;
   editingId: string | null;
   searchMatch: ContentMatch | null;
-  clipboard: CanvasObject | null;
+  clipboard: CanvasObject[] | null;
   contextMenu: { x: number; y: number } | null;
   libraryMode: LibraryMode | null;
   isCommentsOpen: boolean;
@@ -47,7 +47,7 @@ interface CanvasState {
   selectMindMapBranch: (mapId: string, nodeId: string) => void;
   setMindMapLinks: (branch: MindMapBranchRef | null) => void;
   setEditingId: (id: string | null, searchMatch?: ContentMatch | null) => void;
-  setClipboard: (obj: CanvasObject | null) => void;
+  setClipboard: (objects: CanvasObject[] | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
   setLibraryMode: (mode: LibraryMode | null) => void;
   setCommentsOpen: (open: boolean) => void;

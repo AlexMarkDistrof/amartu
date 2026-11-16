@@ -20,6 +20,7 @@ import { MindMapLinksDialog } from './components/MindMapLinksDialog';
 import { KanbanEditor } from './components/KanbanEditor';
 import { TableEditor } from './components/TableEditor';
 import { DocumentEditor } from './components/DocumentEditor';
+import { ObjectArrangement } from './components/ObjectArrangement';
 
 function App({
   title,
@@ -38,6 +39,7 @@ function App({
   const currentRole = liveRole === undefined ? role : liveRole;
   const readOnly = currentRole !== 'owner' && currentRole !== 'editor';
   const [showMinimap, setShowMinimap] = useState(false);
+  const [arrangementOpen, setArrangementOpen] = useState(false);
 
   useEffect(() => {
     const user = getLocalUser();
@@ -49,6 +51,7 @@ function App({
     setContextMenu(null);
     setLibraryMode(null);
     setEditingId(null);
+    setArrangementOpen(false);
   }, [readOnly, setContextMenu, setLibraryMode, setEditingId]);
 
   if (currentRole === null)
@@ -73,6 +76,7 @@ function App({
         title={title}
         workspaceId={workspaceId}
         onTitleChanged={onTitleChanged}
+        onOpenArrangement={() => setArrangementOpen(true)}
       />
       {!readOnly && <Toolbar />}
       <SyncStatus />
@@ -101,7 +105,11 @@ function App({
           y={contextMenu.y}
           onClose={() => setContextMenu(null)}
           onOpenTemplates={() => setLibraryMode('templates')}
+          onOpenArrangement={() => setArrangementOpen(true)}
         />
+      )}
+      {!readOnly && arrangementOpen && (
+        <ObjectArrangement onClose={() => setArrangementOpen(false)} />
       )}
 
       {!readOnly && libraryMode && (

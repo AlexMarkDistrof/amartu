@@ -2916,6 +2916,110 @@ test('edit and check a blank checklist and persist pinned tools', async ({ page,
   expect(await exportObjects(page)).toEqual(original);
 });
 
+test('group, move, reorder and copy objects while preserving group identity', async ({
+  page,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `groups-${suffix}@example.test`, 'Владелец');
+  await createBoard(page, suffix, 'Группы объектов');
+  const input = page.getByLabel('Импорт файла доски');
+  const shape = (id, x, y, zIndex, color) => ({
+    id,
+    type: 'rect',
+    text: id,
+    x,
+    y,
+    width: 100,
+    height: 80,
+    zIndex,
+    color,
+  });
+  const load = async (objects) => {
+    await input.setInputFiles({
+      name: 'groups.amartu.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects })),
+    });
+    await expect(
+      page.getByText(`Добавлено объектов — ${objects.length}.`, { exact: false }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+    await expectSaved(page);
+  };
+  await load([
+    shape('A', 250, 270, 1, '#eab308'),
+    shape('B', 470, 270, 2, '#16a34a'),
+    shape('C', 310, 300, 3, '#dc2626'),
+  ]);
+  await page.mouse.click(270, 290);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(510, 305);
+  await page.keyboard.up('Shift');
+  const panel = page.getByRole('dialog', { name: 'Группы и слои' });
+  const action = (name) => panel.getByRole('button', { name, exact: true });
+  const open = async () => {
+    await page.getByRole('button', { name: /Действия с доской/ }).click();
+    await page.getByRole('menuitem', { name: 'Группы и слои' }).click();
+  };
+  const close = () => action('Закрыть группы и слои').click();
+  await open();
+  await action('Сгруппировать').click();
+  await expect(panel.getByText('Выбрано объектов — 2 в одной группе.')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('object-arrangement.png') });
+  await action('На передний план').click();
+  await expect(panel.getByRole('status')).toHaveText('Порядок слоёв обновлён.');
+  await close();
+  await expectSaved(page);
+  const inLayerOrder = (objects) => [...objects].sort((a, b) => a.zIndex - b.zIndex);
+  const ordered = inLayerOrder(await exportObjects(page));
+  expect(ordered.map((item) => item.text)).toEqual(['C', 'A', 'B']);
+  const group = ordered[1].groupId;
+  expect(group).toBeTruthy();
+  expect(ordered[2].groupId).toBe(group);
+  await page.mouse.click(330, 320);
+  await open();
+  await expect(panel.getByText('Выбрано объектов — 2 в одной группе.')).toBeVisible();
+  await close();
+  await page.mouse.move(510, 305);
+  await page.mouse.down();
+  await page.mouse.move(565, 345, { steps: 5 });
+  await page.mouse.up();
+  await expectSaved(page);
+  const moved = inLayerOrder(await exportObjects(page));
+  expect(moved[1]).toMatchObject({ x: 305, y: 310, groupId: group });
+  expect(moved[2]).toMatchObject({ x: 525, y: 310, groupId: group });
+  expect(moved[0]).toMatchObject({ x: 310, y: 300 });
+  await page.keyboard.press('Control+KeyC');
+  await page.keyboard.press('Control+KeyV');
+  await expectSaved(page);
+  const copied = inLayerOrder(await exportObjects(page));
+  expect(copied).toHaveLength(5);
+  expect(copied[3].groupId).toBeTruthy();
+  expect(copied[3].groupId).not.toBe(group);
+  expect(copied[4].groupId).toBe(copied[3].groupId);
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  expect(inLayerOrder(await exportObjects(page))).toEqual(moved);
+  await load(moved);
+  const imported = (await exportObjects(page)).filter(
+    (item) => !moved.some((original) => original.id === item.id),
+  );
+  expect(imported[1].groupId).toBeTruthy();
+  expect(imported[1].groupId).not.toBe(group);
+  expect(imported[2].groupId).toBe(imported[1].groupId);
+  await page.mouse.click(800, 470);
+  await page.mouse.click(560, 340, { button: 'right' });
+  await page.getByRole('button', { name: 'Группы и слои', exact: true }).click();
+  await expect(panel.getByText('Выбрано объектов — 2 в одной группе.')).toBeVisible();
+  await action('Разгруппировать').click();
+  await close();
+  await expectSaved(page);
+  expect((await exportObjects(page)).filter((item) => item.groupId)).toHaveLength(2);
+});
+
 test('align selected objects from both canvas menus and undo in one step', async ({
   page,
   app,

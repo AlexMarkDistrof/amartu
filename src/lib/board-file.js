@@ -5,6 +5,7 @@ import { validateKanban } from './kanban.js';
 import { tableSize, validateTable } from './board-table.js';
 import { DOCUMENT_SIZE, validateDocument } from './board-document.js';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, isImageId } from './image-formats.js';
+import { isGroupId } from './board-groups.js';
 
 export const MAX_BOARD_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CONNECTOR_LABEL_LENGTH = 120;
@@ -62,6 +63,10 @@ export function validateBoardObject(value) {
     throw new Error('Некорректный объект доски.');
   if (!types.has(value.type)) throw new Error('Неизвестный тип объекта.');
   const result = {};
+  if (value.groupId !== undefined) {
+    if (!isGroupId(value.groupId)) throw new Error('Некорректный идентификатор группы.');
+    result.groupId = value.groupId.toLowerCase();
+  }
   for (const field of ['x', 'y', 'width', 'height', 'zIndex']) {
     if (typeof value[field] !== 'number') throw new Error(`Отсутствует числовое поле ${field}.`);
   }

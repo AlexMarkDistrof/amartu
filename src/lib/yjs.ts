@@ -14,6 +14,17 @@ import {
 } from './kanban.js';
 import { projectBoardObject } from './structured-board.js';
 import {
+  groupSelection,
+  isGroupId,
+  layerChanges,
+  layerIndex,
+  OBJECT_GROUPS_KEY,
+  OBJECT_LAYERS_KEY,
+  withObjectGroup,
+  type LayerDirection,
+} from './board-groups.js';
+import { generateUUID } from '../utils/uuid';
+import {
   DOCUMENTS_KEY,
   DOCUMENT_SIZE,
   changeDocument,
@@ -49,7 +60,17 @@ export const mindMaps = ydoc.getMap<Y.Map<Y.Map<unknown>>>(MIND_MAPS_KEY);
 export const kanbans = ydoc.getMap<Y.Map<Y.Map<unknown>>>(KANBANS_KEY);
 export const tables = ydoc.getMap<Y.Map<unknown>>(TABLES_KEY);
 export const documents = ydoc.getMap<Y.Map<unknown>>(DOCUMENTS_KEY);
-export const undoManager = new Y.UndoManager([objectsMap, mindMaps, kanbans, tables, documents]);
+export const objectGroups = ydoc.getMap<string>(OBJECT_GROUPS_KEY);
+export const objectLayers = ydoc.getMap<number>(OBJECT_LAYERS_KEY);
+export const undoManager = new Y.UndoManager([
+  objectsMap,
+  mindMaps,
+  kanbans,
+  tables,
+  documents,
+  objectGroups,
+  objectLayers,
+]);
 
 export function boardObjects() {
   return Array.from(objectsMap.values(), (object) => projectBoardObject(object, ydoc));
@@ -59,8 +80,17 @@ export function readBoardObject(id: string) {
   return projectBoardObject(objectsMap.get(id), ydoc);
 }
 
+export function nextBoardZIndex(minimum = 0) {
+  let next = minimum;
+  for (const object of objectsMap.values()) {
+    const rank = layerIndex(object, objectLayers);
+    if (Number.isFinite(rank)) next = Math.max(next, rank + 1);
+  }
+  return next;
+}
+
 export function putBoardObject(object: CanvasObject) {
-  const { mindMapNodes, kanban, table, document, documentPreview, ...data } = object;
+  const { mindMapNodes, kanban, table, document, documentPreview, groupId, ...data } = object;
   if (data.type === 'mindmap') {
     const map = new Y.Map<Y.Map<unknown>>();
     for (const node of mindMapNodes ?? [
@@ -93,6 +123,9 @@ export function putBoardObject(object: CanvasObject) {
     Object.assign(data, DOCUMENT_SIZE);
   } else if (data.type === 'document') throw new Error('Отсутствует содержимое документа.');
   objectsMap.set(data.id, data);
+  if (objectLayers.has(data.id)) objectLayers.delete(data.id);
+  if (isGroupId(groupId)) objectGroups.set(data.id, groupId.toLowerCase());
+  else if (objectGroups.has(data.id)) objectGroups.delete(data.id);
 }
 
 export function removeBoardObject(id: string) {
@@ -101,6 +134,8 @@ export function removeBoardObject(id: string) {
   if (kanbans.has(id)) kanbans.delete(id);
   if (tables.has(id)) tables.delete(id);
   if (documents.has(id)) documents.delete(id);
+  if (objectGroups.has(id)) objectGroups.delete(id);
+  if (objectLayers.has(id)) objectLayers.delete(id);
 }
 
 export function clearBoardObjects() {
@@ -109,6 +144,36 @@ export function clearBoardObjects() {
   kanbans.clear();
   tables.clear();
   documents.clear();
+  objectGroups.clear();
+  objectLayers.clear();
+}
+
+export function arrangeObjects(selected: string[], action: 'group' | 'ungroup' | LayerDirection) {
+  if (!canSave()) throw new Error('Для изменения порядка объектов нужны права редактирования.');
+  const objects = Array.from(objectsMap.values(), (object) => ({
+    ...withObjectGroup(object, objectGroups),
+    zIndex: layerIndex(object, objectLayers),
+  }));
+  const ids = groupSelection(selected, objects);
+  if (!ids.length || ids.some((id) => objectsMap.get(id)?.isLocked))
+    throw new Error('Выберите незаблокированные объекты.');
+  if (action === 'group' && ids.length < 2) throw new Error('Выберите хотя бы два объекта.');
+
+  undoManager.stopCapturing();
+  ydoc.transact(() => {
+    if (action === 'group') {
+      const groupId = generateUUID();
+      for (const id of ids) objectGroups.set(id, groupId);
+    } else if (action === 'ungroup') {
+      for (const id of ids) if (objectGroups.has(id)) objectGroups.delete(id);
+    } else {
+      for (const [id, zIndex] of layerChanges(objects, ids, action)) {
+        objectLayers.set(id, zIndex);
+      }
+    }
+  });
+  undoManager.stopCapturing();
+  return ids;
 }
 
 export function updateDocument(id: string, action: DocumentAction) {

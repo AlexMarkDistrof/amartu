@@ -2,13 +2,21 @@ import { DOCUMENTS_KEY } from './board-document.js';
 import { TABLES_KEY } from './board-table.js';
 import { KANBANS_KEY } from './kanban.js';
 import { MIND_MAPS_KEY } from './mind-map.js';
+import { OBJECT_GROUPS_KEY, OBJECT_LAYERS_KEY } from './board-groups.js';
 import { projectBoardObject } from './structured-board.js';
 
 export function createBoardObjectStore(doc) {
   const objects = doc.getMap('objects');
   const roots = [
     objects,
-    ...[MIND_MAPS_KEY, KANBANS_KEY, TABLES_KEY, DOCUMENTS_KEY].map((key) => doc.getMap(key)),
+    ...[
+      MIND_MAPS_KEY,
+      KANBANS_KEY,
+      TABLES_KEY,
+      DOCUMENTS_KEY,
+      OBJECT_GROUPS_KEY,
+      OBJECT_LAYERS_KEY,
+    ].map((key) => doc.getMap(key)),
   ];
   const projected = new Map();
   const listeners = new Set();

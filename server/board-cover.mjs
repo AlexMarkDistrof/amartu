@@ -7,6 +7,7 @@ import { cardsByColumn } from '../src/lib/kanban.js';
 import { projectBoardObject } from '../src/lib/structured-board.js';
 import { TABLE_PREVIEW_COLUMNS, TABLE_PREVIEW_ROWS } from '../src/lib/board-table.js';
 import { previewDocument } from '../src/lib/board-document.js';
+import { layerIndex, OBJECT_LAYERS_KEY } from '../src/lib/board-groups.js';
 
 const MAX_COVERS = 64;
 const MAX_OBJECTS = 120;
@@ -21,7 +22,7 @@ export function discardBoardCover(boardId) {
 
 function projectObject(object) {
   try {
-    const { tags, comments, ...appearance } = object;
+    const { tags, comments, groupId, ...appearance } = object;
     const valid = validateBoardObject(appearance);
     if (valid.text) valid.text = valid.text.slice(0, 200);
     return valid;
@@ -44,10 +45,11 @@ async function renderData(pool, boardId, revision) {
   try {
     await loadBoardDocument(pool, document, boardId, revision);
     const objects = document.getMap('objects');
+    const layers = document.getMap(OBJECT_LAYERS_KEY);
     const project = (object) => projectObject(projectBoardObject(object, document));
     const candidates = Array.from(objects.values())
       .filter((object) => Number.isFinite(object?.zIndex))
-      .sort((a, b) => a.zIndex - b.zIndex);
+      .sort((a, b) => layerIndex(a, layers) - layerIndex(b, layers));
     const visible = [];
     for (let index = candidates.length - 1; index >= 0; index -= 1) {
       const object = project(candidates[index]);

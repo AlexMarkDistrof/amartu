@@ -55,6 +55,7 @@ export interface DocumentPreview {
 
 export interface CanvasObject {
   id: string;
+  groupId?: string;
   type:
     | 'sticky'
     | 'shape'

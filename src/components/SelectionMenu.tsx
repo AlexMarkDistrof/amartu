@@ -32,8 +32,11 @@ import { useCanvasStore } from '../stores/canvasStore';
 import {
   alignSelection,
   objectsMap,
+  nextBoardZIndex,
   awareness,
   readBoardObject,
+  putBoardObject,
+  removeBoardObject,
   toggleCheckbox,
   undoManager,
 } from '../lib/yjs';
@@ -193,23 +196,23 @@ export function SelectionMenu() {
   const handleDelete = () => {
     selectedIds.forEach((id) => {
       const o = objectsMap.get(id);
-      if (o && !o.isLocked) objectsMap.delete(id);
+      if (o && !o.isLocked) removeBoardObject(id);
     });
     select([]);
     setActivePopover(null);
   };
 
   const handleDuplicate = () => {
-    const maxZ = Math.max(...Array.from(objectsMap.values()).map((o) => o.zIndex), 0);
     const newObj = {
       ...obj,
       id: generateUUID(),
       x: obj.x + 20,
       y: obj.y + 20,
-      zIndex: maxZ + 1,
+      zIndex: nextBoardZIndex(1),
       isLocked: false,
+      groupId: undefined,
     };
-    objectsMap.set(newObj.id, newObj);
+    putBoardObject(newObj);
     select([newObj.id]);
     setActivePopover(null);
   };

@@ -16,7 +16,7 @@ import { syncConfig } from '../lib/config';
 import {
   getBoardRole,
   getSaveStatus,
-  objectsMap,
+  nextBoardZIndex,
   ydoc,
   undoManager,
   boardObjects,
@@ -54,6 +54,7 @@ import { TableImportDialog } from './TableImportDialog';
 import { emptyTable, tableSize } from '../lib/board-table.js';
 import { DOCUMENT_SIZE, emptyDocument } from '../lib/board-document.js';
 import { isMindMapLinkTarget } from '../lib/mind-map.js';
+import { remapGroupIds } from '../lib/board-groups.js';
 import type { CanvasObject, TableData } from '../types';
 
 export function BoardHeader({
@@ -61,11 +62,13 @@ export function BoardHeader({
   title = 'Amartu Board',
   workspaceId,
   onTitleChanged,
+  onOpenArrangement,
 }: {
   readOnly?: boolean;
   title?: string;
   workspaceId?: string;
   onTitleChanged?: (title: string) => void;
+  onOpenArrangement: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -85,6 +88,7 @@ export function BoardHeader({
   const { boardId } = syncConfig;
   const canRename = syncConfig.managed && !readOnly && onTitleChanged;
   const boardMenu = useBoardActions();
+  const hasSelection = useCanvasStore((state) => state.selectedIds.length > 0);
   const dashboardUrl = `/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`;
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
@@ -165,19 +169,21 @@ export function BoardHeader({
       const role = getBoardRole();
       if (role !== undefined && role !== 'owner' && role !== 'editor')
         throw new Error('Для импорта нужны права редактирования доски.');
-      let nextZ = Math.max(0, ...Array.from(objectsMap.values(), (object) => object.zIndex)) + 1;
+      let nextZ = nextBoardZIndex(1);
       const importedIds = new Map(objects.map((object) => [object.id, generateUUID()]));
+      const groupIds = remapGroupIds(objects, generateUUID);
       const linkedIds = new Map(
         objects.filter(isMindMapLinkTarget).map(({ id }) => [id, importedIds.get(id)!]),
       );
       const imported = objects
         .sort((a, b) => a.zIndex - b.zIndex)
         .map((object) => {
-          const { startObjectId, endObjectId, ...value } = object;
+          const { startObjectId, endObjectId, groupId, ...value } = object;
           return {
             ...value,
             id: importedIds.get(object.id)!,
             zIndex: nextZ++,
+            groupId: groupId ? groupIds.get(groupId) : undefined,
             ...(value.mindMapNodes && {
               mindMapNodes: value.mindMapNodes.map((node) => ({
                 ...node,
@@ -224,8 +230,7 @@ export function BoardHeader({
       const width = image.width * factor;
       const height = image.height * factor;
       const id = generateUUID();
-      let zIndex = 0;
-      for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex + 1);
+      const zIndex = nextBoardZIndex();
       undoManager.stopCapturing();
       ydoc.transact(() =>
         putBoardObject({
@@ -263,8 +268,7 @@ export function BoardHeader({
     const { scale, stagePos, select, setTool, setEditingId } = useCanvasStore.getState();
     const { width, height } = content;
     const id = generateUUID();
-    let zIndex = 0;
-    for (const object of objectsMap.values()) zIndex = Math.max(zIndex, object.zIndex + 1);
+    const zIndex = nextBoardZIndex();
     undoManager.stopCapturing();
     ydoc.transact(() =>
       putBoardObject({
@@ -373,6 +377,7 @@ export function BoardHeader({
             { label: 'Создать документ', run: createDocument },
             { label: 'Импорт таблицы', run: () => setTableImportOpen(true) },
             { label: 'Создать пустую таблицу', run: createEmptyTable },
+            ...(hasSelection ? [{ label: 'Группы и слои', run: onOpenArrangement }] : []),
             ...(canRename
               ? [{ label: 'Удалить доску', danger: true, run: () => setArchiveOpen(true) }]
               : []),

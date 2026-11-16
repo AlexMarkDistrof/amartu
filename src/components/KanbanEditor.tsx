@@ -22,6 +22,7 @@ import {
   type KanbanAction,
 } from '../lib/kanban.js';
 import { applyKanbanAction, undoManager } from '../lib/yjs';
+import { searchMatchProps } from '../lib/board-search';
 import { generateUUID } from '../utils/uuid';
 import type { KanbanCard, KanbanColumn, KanbanData } from '../types';
 import { ModalDialog } from './ModalDialog';
@@ -51,6 +52,7 @@ export function KanbanEditor({ readOnly }: { readOnly: boolean }) {
 }
 
 function ReadOnlyKanban({ data, onClose }: { data: KanbanData; onClose: () => void }) {
+  const match = useCanvasStore((state) => state.searchMatch);
   const titleId = useId();
   const byColumn = cardsByColumn(data);
   return (
@@ -73,6 +75,7 @@ function ReadOnlyKanban({ data, onClose }: { data: KanbanData; onClose: () => vo
             key={column.id}
             aria-label={`Колонка ${column.title}`}
             className="min-h-24 w-64 flex-none rounded-xl border border-gray-200 bg-gray-50 p-3"
+            {...searchMatchProps(match?.kind === 'column' && match.id === column.id)}
           >
             <h3 className="mb-2 font-semibold">{column.title}</h3>
             <ul className="space-y-2" aria-label={`Карточки ${column.title}`}>
@@ -80,6 +83,7 @@ function ReadOnlyKanban({ data, onClose }: { data: KanbanData; onClose: () => vo
                 <li
                   key={card.id}
                   className="break-words rounded-lg border border-gray-200 bg-white p-2 text-sm"
+                  {...searchMatchProps(match?.kind === 'card' && match.id === card.id)}
                 >
                   {card.title}
                 </li>
@@ -101,6 +105,7 @@ function KanbanDialog({
   data: KanbanData;
   onClose: () => void;
 }) {
+  const match = useCanvasStore((state) => state.searchMatch);
   const titleId = useId();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
@@ -241,6 +246,7 @@ function KanbanDialog({
               className={`min-h-40 w-64 flex-none rounded-xl border bg-gray-50 p-3 ${drop?.columnId === column.id && !drop.beforeId ? 'border-blue-500' : 'border-gray-200'}`}
               onDragOver={(event) => dragOver(event, column.id)}
               onDrop={(event) => dropCard(event, column.id)}
+              {...searchMatchProps(match?.kind === 'column' && match.id === column.id)}
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -293,6 +299,7 @@ function KanbanDialog({
                       className={`rounded-lg border bg-white p-2 ${drop?.beforeId === card.id ? 'border-blue-500' : 'border-gray-200'}`}
                       onDragOver={(event) => dragOver(event, column.id, card.id)}
                       onDrop={(event) => dropCard(event, column.id, card.id)}
+                      {...searchMatchProps(match?.kind === 'card' && match.id === card.id)}
                     >
                       {editing ? (
                         <CardForm

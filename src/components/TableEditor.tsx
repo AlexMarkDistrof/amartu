@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Redo2, Undo2, X } from 'lucide-react';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import { searchMatchProps } from '../lib/board-search';
 import {
   MAX_CELL_LENGTH,
   tableLayout,
@@ -54,7 +55,15 @@ function TableDialog({
   onClose: () => void;
 }) {
   const titleId = useId();
-  const [page, setPage] = useState(0);
+  const searchMatch = useCanvasStore((state) => state.searchMatch);
+  const [match] = useState(() =>
+    searchMatch?.kind === 'cell'
+      ? { row: layout.row[searchMatch.row]?.id, column: layout.column[searchMatch.column]?.id }
+      : undefined,
+  );
+  const [page, setPage] = useState(() =>
+    searchMatch?.kind === 'cell' ? Math.floor(searchMatch.row / PAGE_SIZE) : 0,
+  );
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<Selection>();
@@ -347,6 +356,10 @@ function TableDialog({
                   <td
                     key={layout.column[column].id}
                     className="border-b border-r border-[var(--border)] p-0 align-top"
+                    {...searchMatchProps(
+                      match?.row === layout.row[first + index].id &&
+                        match?.column === layout.column[column].id,
+                    )}
                   >
                     {readOnly ? (
                       <span className="block min-h-9 whitespace-pre-wrap break-words px-2 py-2">

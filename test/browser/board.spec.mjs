@@ -1699,6 +1699,143 @@ test('open linked documents and tables from a mind map as editor and viewer', as
   }
 });
 
+test('search the open board and jump to matching branches, document blocks and table cells', async ({
+  page,
+  browser,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `search-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Поиск материалов');
+  const boardUrl = page.url();
+  const geometry = { width: 216, height: 90, color: '#55448e', x: 2700, y: 1700 };
+  const root = {
+    id: 'root',
+    parentId: null,
+    text: 'Обзор',
+    style: 'round',
+    order: 0,
+    collapsed: true,
+  };
+  const term = '<b>План запуска</b>';
+  await importExportFixture(page, [
+    {
+      ...geometry,
+      id: 'ideas',
+      type: 'mindmap',
+      mindMapNodes: [
+        root,
+        { ...root, id: 'hidden', parentId: 'root', text: 'Ёлочные идеи', collapsed: false },
+      ],
+    },
+    {
+      ...geometry,
+      id: 'brief',
+      type: 'document',
+      document: {
+        title: 'Требования',
+        blocks: [
+          ...Array.from({ length: 14 }, (_, index) => ({
+            id: randomUUID(),
+            kind: 'paragraph',
+            text: `Подробности проекта ${index + 1}`,
+          })),
+          { id: randomUUID(), kind: 'heading', text: term },
+        ],
+      },
+    },
+    {
+      ...geometry,
+      id: 'budget',
+      type: 'table',
+      table: {
+        title: 'Бюджет',
+        rows: Array.from({ length: 24 }, (_, index) => [index === 23 ? 'Резерв бюджета' : '']),
+      },
+    },
+    {
+      ...geometry,
+      id: 'tasks',
+      type: 'kanban',
+      kanban: {
+        columns: [{ id: randomUUID(), title: 'Готово', order: 0, limit: null }],
+        cards: [],
+      },
+    },
+  ]);
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  await expectSaved(page);
+  const searchDialog = (tab) => tab.getByRole('dialog', { name: 'Поиск по доске' });
+  const searchInput = (tab) => searchDialog(tab).getByRole('searchbox');
+  const openSearch = (tab) =>
+    tab.getByRole('button', { name: 'Поиск по доске', exact: true }).click();
+  await page.keyboard.press('Control+f');
+  await expect(searchInput(page)).toBeFocused();
+  await searchInput(page).fill('елочные');
+  await expect(
+    searchDialog(page).getByRole('button', { name: /свёрнутая ветвь.*Ёлочные идеи/ }),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('board-search-results.png') });
+  await searchInput(page).press('Enter');
+  await expect(searchDialog(page)).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Текст ветви' })).toHaveValue('Обзор');
+  await expect(page.getByRole('button', { name: 'Раскрыть ветвь' })).toBeVisible();
+
+  await openSearch(page);
+  await searchInput(page).fill('готово');
+  await searchDialog(page)
+    .getByRole('button', { name: /Канбан · колонка.*Готово/ })
+    .click();
+  const kanban = page.getByRole('dialog', { name: 'Канбан' });
+  await expect(kanban.locator('[data-board-search-match]')).toContainText('Готово');
+  await kanban.getByRole('button', { name: 'Закрыть Канбан' }).click();
+
+  const boardId = new URL(boardUrl).searchParams.get('board');
+  const { board } = await (
+    await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+  ).json();
+  const context = await browser.newContext();
+  try {
+    const viewer = await context.newPage();
+    const email = `search-viewer-${suffix}@example.test`;
+    await register(viewer, app, email, 'Читатель');
+    const access = await page.request.post(
+      `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+      {
+        headers: { origin: app.origin },
+        data: { email, role: 'viewer' },
+      },
+    );
+    expect(access.ok()).toBeTruthy();
+    await viewer.goto(boardUrl);
+    await expect(viewer.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await openSearch(viewer);
+    await searchInput(viewer).fill('план запуска');
+    const match = searchDialog(viewer).getByRole('button', { name: /Требования.*План запуска/ });
+    await expect(match.locator('b')).toHaveCount(0);
+    await match.click();
+    const document = viewer.getByRole('dialog', { name: 'Требования' });
+    const block = document.locator('[data-board-search-match]');
+    await expect(block.getByRole('heading', { name: term })).toBeVisible();
+    await expect(block).toBeInViewport();
+    await expect(document.getByRole('button', { name: 'Добавить блок', exact: true })).toHaveCount(
+      0,
+    );
+    await document.getByRole('button', { name: 'Закрыть документ' }).click();
+
+    await openSearch(viewer);
+    await searchInput(viewer).fill('резерв бюджета');
+    await searchDialog(viewer)
+      .getByRole('button', { name: /строка 24, столбец 1/ })
+      .click();
+    const table = viewer.getByRole('dialog', { name: 'Бюджет' });
+    await expect(table.locator('[data-board-search-match]')).toHaveText('Резерв бюджета');
+    await expect(table.getByRole('button', { name: 'Изменить A24' })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test('use a mind map template, share edits and retain its branches in snapshots and JSON', async ({
   page,
   browser,
@@ -2353,8 +2490,14 @@ test('operate a kanban template with drag, limits, undo and JSON', async ({
     expect(grantStatus).toBe(200);
     await peer.goto(boardUrl);
     await expect(peer.getByRole('status').getByText('Просмотр')).toBeVisible();
-    await peer.mouse.click(stored.x + 40, stored.y + 25);
     const view = peer.getByRole('dialog', { name: 'Канбан' });
+    // The read-only status can arrive before the Kanban object is drawn.
+    await expect
+      .poll(async () => {
+        if (!(await view.isVisible())) await peer.mouse.click(stored.x + 40, stored.y + 25);
+        return view.isVisible();
+      })
+      .toBe(true);
     await expect(view.getByRole('listitem').getByText('Сверить итоговый отчёт')).toBeVisible();
     await expect(view.getByRole('button', { name: 'Добавить карточку' })).toHaveCount(0);
     await view.getByRole('button', { name: 'Закрыть Канбан' }).click();
@@ -2805,6 +2948,7 @@ test('remap and disable shortcuts and use the existing JSON transfer actions', a
   await expect(sticky).toHaveAttribute('aria-keyshortcuts', 'N');
 
   await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.getByRole('button', { name: 'Поиск по доске' })).toBeInViewport({ ratio: 1 });
   await expect(settings).toBeInViewport({ ratio: 1 });
   await settings.click();
   await expect(dialog.getByRole('button', { name: 'Готово' })).toBeVisible();

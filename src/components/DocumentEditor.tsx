@@ -12,6 +12,7 @@ import {
   type DocumentAction,
 } from '../lib/board-document.js';
 import { documents, undoManager, updateDocument } from '../lib/yjs';
+import { searchMatchProps } from '../lib/board-search';
 import { useCanvasStore } from '../stores/canvasStore';
 import type { BoardDocument, DocumentBlock } from '../types';
 import { generateUUID } from '../utils/uuid';
@@ -100,6 +101,7 @@ function DocumentDialog({
   editable: boolean;
   onClose: () => void;
 }) {
+  const match = useCanvasStore((state) => state.searchMatch);
   const titleId = useId();
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState('');
@@ -302,7 +304,11 @@ function DocumentDialog({
         )}
         <article className="divide-y divide-[var(--border)]" aria-label="Содержимое документа">
           {document.blocks.map((block, index) => (
-            <section key={block.id} className="flex items-start gap-1 py-3 sm:gap-3">
+            <section
+              key={block.id}
+              className="flex items-start gap-1 py-3 sm:gap-3"
+              {...searchMatchProps(match?.kind === 'block' && match.id === block.id)}
+            >
               <div className="min-w-0 flex-1 py-1">
                 <BlockContent block={block} />
               </div>

@@ -1803,7 +1803,7 @@ a {
     margin-bottom: 14px;
   }
 }
-@media (max-height: 660px) {
+@media (max-height: 660px), (max-width: 640px) {
   .editor-toolbar > div:first-child {
     gap: 2px;
   }
@@ -2155,6 +2155,10 @@ a {
 .editor-header .header-text-button:hover {
   background: var(--accent-soft);
 }
+.theme-scope [data-board-search-match] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .board-back {
   display: flex;
   align-items: center;
@@ -2162,6 +2166,7 @@ a {
   padding: 8px 10px 8px 5px;
   color: var(--muted);
   font-size: 11px;
+  white-space: nowrap;
 }
 .board-back:hover {
   color: var(--fg);
@@ -2248,7 +2253,8 @@ a {
   .editor-header .board-name {
     max-width: 110px;
   }
-  .editor-header .header-text-button span {
+  .editor-header .header-text-button span,
+  .editor-header .board-back span {
     display: none;
   }
 }
@@ -2445,15 +2451,13 @@ a {
     max-width: calc(100% - 20px);
     padding: 5px;
     gap: 2px;
+    flex-wrap: wrap;
   }
   .editor-header .board-name {
     max-width: 85px;
     padding-left: 3px;
     padding-right: 6px;
     margin-right: 0;
-  }
-  .board-back span {
-    display: none;
   }
   .board-back {
     padding: 7px;
@@ -2489,6 +2493,11 @@ a {
   }
   .theme-option-label svg {
     width: 12px;
+  }
+}
+@media (max-width: 460px) {
+  .editor-shell .save-status {
+    top: 92px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

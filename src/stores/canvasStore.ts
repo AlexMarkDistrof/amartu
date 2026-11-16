@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { CanvasObject } from '../types';
+import type { ContentMatch } from '../lib/board-search';
 
 export type ToolType =
   | 'select'
@@ -27,6 +28,7 @@ interface CanvasState {
   mindMapBranch: MindMapBranchRef | null;
   mindMapLinks: MindMapBranchRef | null;
   editingId: string | null;
+  searchMatch: ContentMatch | null;
   clipboard: CanvasObject | null;
   contextMenu: { x: number; y: number } | null;
   libraryMode: LibraryMode | null;
@@ -44,7 +46,7 @@ interface CanvasState {
   select: (ids: string[]) => void;
   selectMindMapBranch: (mapId: string, nodeId: string) => void;
   setMindMapLinks: (branch: MindMapBranchRef | null) => void;
-  setEditingId: (id: string | null) => void;
+  setEditingId: (id: string | null, searchMatch?: ContentMatch | null) => void;
   setClipboard: (obj: CanvasObject | null) => void;
   setContextMenu: (pos: { x: number; y: number } | null) => void;
   setLibraryMode: (mode: LibraryMode | null) => void;
@@ -64,6 +66,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   mindMapBranch: null,
   mindMapLinks: null,
   editingId: null,
+  searchMatch: null,
   clipboard: null,
   contextMenu: null,
   libraryMode: null,
@@ -83,6 +86,7 @@ export const useCanvasStore = create<CanvasState>((set) => ({
       mindMapBranch: null,
       mindMapLinks: null,
       editingId: null,
+      searchMatch: null,
       contextMenu: null,
     }),
   select: (selectedIds) =>
@@ -98,10 +102,13 @@ export const useCanvasStore = create<CanvasState>((set) => ({
       selectedIds: [mapId],
       mindMapBranch: { mapId, nodeId },
       editingId: null,
+      searchMatch: null,
       contextMenu: null,
     }),
-  setEditingId: (editingId) => set({ editingId, mindMapLinks: null }),
-  setMindMapLinks: (mindMapLinks) => set({ mindMapLinks, editingId: null, contextMenu: null }),
+  setEditingId: (editingId, searchMatch = null) =>
+    set({ editingId, searchMatch, mindMapLinks: null }),
+  setMindMapLinks: (mindMapLinks) =>
+    set({ mindMapLinks, editingId: null, searchMatch: null, contextMenu: null }),
   setClipboard: (clipboard) => set({ clipboard }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setLibraryMode: (libraryMode) => set({ libraryMode }),

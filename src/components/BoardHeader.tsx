@@ -42,6 +42,7 @@ import { ThemePicker } from './ThemePicker';
 import { RenameBoardDialog } from './RenameBoardDialog';
 import { ArchiveBoardDialog } from './ArchiveBoardDialog';
 import { BoardActions, useBoardActions } from './BoardActions';
+import { BoardSearch } from './BoardSearch';
 import {
   boardShortcutForEvent,
   shortcutAttributes,
@@ -350,6 +351,7 @@ export function BoardHeader({
         )}
         <small>Amartu</small>
       </div>
+      <BoardSearch />
       {renameOpen && canRename && (
         <RenameBoardDialog
           boardId={boardId}

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { getPool, closePool } from './db.mjs';
 import {
   SESSION_COOKIE,
@@ -21,6 +21,7 @@ import { HttpError } from './http-error.mjs';
 import { handleBoardFeatures } from './board-features.mjs';
 import { discardBoardCover, getBoardCover } from './board-cover.mjs';
 import { handleBoardImages } from './board-images.mjs';
+import { listAccountSessions, revokeAccountSessions } from './account-sessions.mjs';
 
 const host = process.env.AMARTU_API_HOST || '127.0.0.1';
 const port = Number(process.env.AMARTU_API_PORT || 4000);
@@ -28,6 +29,8 @@ const allowedOrigin = process.env.AMARTU_WEB_ORIGIN || 'http://localhost:3000';
 const sessionTtlSeconds = Number(process.env.SESSION_TTL_DAYS || 14) * 24 * 60 * 60;
 const workspaceSlugPattern = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const allowAuthRequest = createRateLimiter();
+const unusedLoginSalt = randomBytes(16).toString('base64url');
+const unusedLoginHash = randomBytes(64).toString('base64url');
 
 const send = (response, status, body, headers = {}) => {
   if (response.destroyed || response.writableEnded) return;
@@ -78,9 +81,10 @@ const applyCors = (request, response) => {
   }
 };
 
-const assertTrustedOrigin = (request) => {
+const assertTrustedOrigin = (request, { required = false } = {}) => {
   const origin = request.headers.origin;
-  if (origin && origin !== allowedOrigin) throw new HttpError(403, 'Untrusted request origin.');
+  if ((required || origin) && origin !== allowedOrigin)
+    throw new HttpError(403, 'Untrusted request origin.');
 };
 
 const toUser = (row) => ({ id: row.id, email: row.email, displayName: row.display_name });
@@ -124,7 +128,9 @@ async function createSession(userId, queryable = getPool()) {
   const token = createSessionToken();
   const expiresAt = new Date(Date.now() + sessionTtlSeconds * 1000);
   await queryable.query(
-    'INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)',
+    `WITH account AS MATERIALIZED (SELECT id FROM users WHERE id = $2 FOR NO KEY UPDATE)
+     INSERT INTO sessions (id, user_id, token_hash, expires_at)
+     SELECT $1, account.id, $3, $4 FROM account`,
     [randomUUID(), userId, hashSessionToken(token), expiresAt],
   );
   return sessionCookie(token, sessionTtlSeconds);
@@ -200,9 +206,17 @@ async function route(request, response) {
     if (!isValidEmail(email) || !isValidPassword(password)) {
       throw new HttpError(400, 'A valid email and a password of 10–256 characters are required.');
     }
-    const { rows } = await getPool().query('SELECT * FROM users WHERE email = $1', [email]);
+    const { rows } = await getPool().query(
+      'SELECT id, email, display_name, password_salt, password_hash FROM users WHERE email = $1',
+      [email],
+    );
     const user = rows[0];
-    if (!user || !(await verifyPassword(password || '', user.password_salt, user.password_hash))) {
+    const verified = await verifyPassword(
+      password,
+      user?.password_salt ?? unusedLoginSalt,
+      user?.password_hash ?? unusedLoginHash,
+    );
+    if (!user || !verified) {
       throw new HttpError(401, 'Invalid email or password.');
     }
     response.setHeader('set-cookie', await createSession(user.id));
@@ -222,6 +236,15 @@ async function route(request, response) {
 
   if (request.method === 'GET' && path === '/api/me')
     return send(response, 200, { user: await getCurrentUser(request) });
+
+  if (request.method === 'GET' && path === '/api/auth/sessions')
+    return send(response, 200, await listAccountSessions(request));
+
+  if (request.method === 'DELETE' && path.startsWith('/api/auth/sessions/')) {
+    assertTrustedOrigin(request, { required: true });
+    const target = path.slice('/api/auth/sessions/'.length);
+    return send(response, 200, await revokeAccountSessions(request, target));
+  }
 
   if (request.method === 'GET' && path === '/api/workspaces') {
     const user = await requireUser(request);

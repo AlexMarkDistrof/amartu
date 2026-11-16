@@ -64,6 +64,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       'Invalid email or password.': 'Проверьте email и пароль.',
       'This email is already registered.': 'Этот email уже зарегистрирован. Попробуйте войти.',
       'Authentication required.': 'Войдите, чтобы открыть пространство.',
+      'Session not found.': 'Сессия уже завершена или недоступна.',
+      'Use logout to end the current session.':
+        'Для завершения текущей сессии выйдите из аккаунта.',
       'Board not found.': 'Доска не найдена или у вас нет доступа.',
       'Board title must contain 1–240 characters.': 'Введите название от 1 до 240 символов.',
       'Insufficient workspace permission.': 'Недостаточно прав в этом пространстве.',

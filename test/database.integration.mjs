@@ -53,11 +53,15 @@ try {
   const base = output.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
   async function request(
     path,
-    { cookie, body, method = body ? 'POST' : 'GET', status = 200 } = {},
+    { cookie, body, method = body ? 'POST' : 'GET', status = 200, origin } = {},
   ) {
     const response = await fetch(`${base}${path}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(cookie && { cookie }) },
+      headers: {
+        'content-type': 'application/json',
+        ...(cookie && { cookie }),
+        ...(origin && { origin }),
+      },
       ...(body && { body: JSON.stringify(body) }),
     });
     const data = response.status === 204 ? {} : await response.json();
@@ -84,6 +88,15 @@ try {
     },
   });
   userIds.push(viewer.user.id);
+  const failedLogins = await Promise.all(
+    [owner.user.email, `absent-${suffix}@example.test`].map((email) =>
+      request('/api/auth/login', { status: 401, body: { email, password: 'wrong-password' } }),
+    ),
+  );
+  assert.deepEqual(failedLogins, [
+    { error: 'Invalid email or password.', cookie: undefined },
+    { error: 'Invalid email or password.', cookie: undefined },
+  ]);
   const { workspace } = await request('/api/workspaces', {
     cookie: owner.cookie,
     status: 201,
@@ -503,6 +516,74 @@ try {
       (await guard.snapshot(board.id, sessionHash(renewed.cookie), 'Signed out')).access,
       null,
     );
+
+    const sessionsPath = '/api/auth/sessions';
+    const webOrigin = 'http://localhost:3000';
+    const loginViewer = () =>
+      request('/api/auth/login', {
+        body: { email: viewer.user.email, password: 'integration-password' },
+      });
+    const current = await loginViewer();
+    const remote = await loginViewer();
+    const getSessions = (cookie) => request(sessionsPath, { cookie });
+    const { sessions, hasMore } = await getSessions(current.cookie);
+    assert.equal(sessions.length, 2);
+    assert.equal(hasMore, false);
+    assert.equal(sessions[0].current, true);
+    assert.equal(sessions[1].current, false);
+    assert.deepEqual(Object.keys(sessions[0]).sort(), ['createdAt', 'current', 'expiresAt', 'id']);
+    await request(sessionsPath, { status: 401 });
+    await request(sessionsPath, { cookie: viewer.cookie, status: 401 });
+    const revoke = (cookie, id, status = 200, origin = webOrigin) =>
+      request(`${sessionsPath}/${id}`, { cookie, origin, status, method: 'DELETE' });
+    const { sessions: ownerSessions } = await getSessions(owner.cookie);
+    await revoke(current.cookie, ownerSessions[0].id, 404);
+    await revoke(current.cookie, sessions[0].id, 409);
+    await revoke(undefined, 'others', 401);
+    await revoke(current.cookie, sessions[1].id, 403, 'http://127.0.0.1:3000');
+    await revoke(current.cookie, sessions[1].id, 403, null);
+    assert.equal((await getSessions(remote.cookie)).sessions.length, 2);
+    await assertRevoked(await connectBoard(remote.cookie, 'editor'), async () => {
+      assert.equal((await revoke(current.cookie, sessions[1].id)).revoked, 1);
+    });
+    await request(sessionsPath, { cookie: remote.cookie, status: 401 });
+    assert.equal(
+      (await guard.snapshot(board.id, sessionHash(remote.cookie), 'Remote logout')).access,
+      null,
+    );
+
+    const others = await Promise.all([loginViewer(), loginViewer()]);
+    assert.equal((await revoke(current.cookie, 'others')).revoked, 2);
+    for (const item of others) {
+      await request(sessionsPath, { cookie: item.cookie, status: 401 });
+    }
+    assert.equal((await getSessions(current.cookie)).sessions.length, 1);
+    assert.equal((await revoke(current.cookie, 'others')).revoked, 0);
+    const audit = await pool.query(
+      `SELECT action, metadata FROM audit_events
+        WHERE actor_id = $1 AND action IN ('session.revoked', 'sessions.revoked_others')
+        ORDER BY action`,
+      [viewer.user.id],
+    );
+    assert.deepEqual(audit.rows, [
+      { action: 'session.revoked', metadata: { revoked: 1 } },
+      { action: 'sessions.revoked_others', metadata: { revoked: 2 } },
+    ]);
+
+    const rival = await loginViewer();
+    const rivalSession = (await getSessions(rival.cookie)).sessions[0];
+    const revokeStatus = async (cookie, id) =>
+      (
+        await fetch(`${base}${sessionsPath}/${id}`, {
+          method: 'DELETE',
+          headers: { cookie, origin: webOrigin },
+        })
+      ).status;
+    const simultaneous = await Promise.all([
+      revokeStatus(current.cookie, rivalSession.id),
+      revokeStatus(rival.cookie, sessions[0].id),
+    ]);
+    assert.deepEqual(simultaneous.sort(), [200, 401]);
   } finally {
     guardDocument.destroy();
   }
@@ -599,6 +680,12 @@ try {
   if (workspaceId)
     await pool.query('DELETE FROM audit_events WHERE workspace_id = $1', [workspaceId]);
   if (workspaceId) await pool.query('DELETE FROM workspaces WHERE id = $1', [workspaceId]);
-  for (const id of userIds) await pool.query('DELETE FROM users WHERE id = $1', [id]);
+  for (const id of userIds) {
+    await pool.query(
+      `DELETE FROM audit_events WHERE actor_id = $1 AND action IN ('session.revoked', 'sessions.revoked_others')`,
+      [id],
+    );
+    await pool.query('DELETE FROM users WHERE id = $1', [id]);
+  }
   await pool.end();
 }

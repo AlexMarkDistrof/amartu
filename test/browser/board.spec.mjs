@@ -1363,6 +1363,68 @@ test('create, format, undo, redo and reconnect a shared board', async ({ page, b
   }
 });
 
+test('revoke other account sessions and close their already open boards', async ({
+  page,
+  browser,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  const email = `sessions-${suffix}@example.test`;
+  await register(page, app, email, 'Владелец');
+  await createBoard(page, suffix, 'Доска активных сессий');
+  const boardUrl = page.url();
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  try {
+    const openBoards = await Promise.all(
+      contexts.map(async (context) => {
+        const device = await context.newPage();
+        await device.addInitScript((config) => (window.__AMARTU_CONFIG__ = config), app.config);
+        await device.goto(`${app.origin}/?dashboard=1`);
+        await expect(device.getByRole('button', { name: 'Активные сессии' })).toHaveCount(0);
+        await device.getByLabel('Email', { exact: true }).fill(email);
+        await device.getByLabel('Пароль', { exact: true }).fill('test-browser-password');
+        await device.getByRole('button', { name: 'Войти в пространство' }).click();
+        await expect(device.getByRole('button', { name: /Мои доски/ })).toBeVisible();
+        await device.goto(boardUrl);
+        await expectSaved(device);
+        return device;
+      }),
+    );
+    await page.getByRole('link', { name: 'Выйти из доски к списку досок' }).click();
+    const openSessions = page.getByRole('button', { name: 'Активные сессии', exact: true });
+    await openSessions.click();
+    const dialog = page.getByRole('dialog', { name: 'Активные сессии' });
+    const sessions = dialog.getByRole('list', { name: 'Сессии аккаунта' });
+    await expect(sessions.getByRole('listitem')).toHaveCount(3);
+    await expect(sessions.getByRole('listitem').first()).toContainText('Текущая сессия');
+    await expect(sessions.getByRole('listitem').first().getByRole('button')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('account-sessions-desktop.png') });
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    await dialog.getByRole('button', { name: 'Завершить все другие сессии' }).click();
+    const confirm = dialog.getByRole('button', { name: 'Подтвердить завершение' });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath('account-sessions-mobile.png') });
+    await dialog.getByRole('button', { name: 'Отмена' }).click();
+    await expect(sessions.getByRole('listitem')).toHaveCount(3);
+    await dialog.getByRole('button', { name: 'Завершить все другие сессии' }).click();
+    await confirm.click();
+    await expect(dialog.getByRole('status')).toHaveText('Завершено сессий — 2.');
+    await expect(sessions.getByRole('listitem')).toHaveCount(1);
+    await Promise.all(
+      openBoards.map((device) =>
+        expect(device.getByRole('heading', { name: 'Доска недоступна' })).toBeVisible(),
+      ),
+    );
+    await dialog.getByRole('button', { name: 'Закрыть активные сессии' }).click();
+    await expect(openSessions).toBeFocused();
+    await page.reload();
+    await expect(openSessions).toBeVisible();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test('update board permissions in an open tab after the owner changes a role', async ({
   page,
   browser,

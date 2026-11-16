@@ -24,6 +24,7 @@ import { BoardPreview } from './BoardPreview';
 import { BoardCard, type BoardCardAction } from './BoardCard';
 import { RenameBoardDialog } from './RenameBoardDialog';
 import { ArchiveBoardDialog } from './ArchiveBoardDialog';
+import { AccountSessions } from './AccountSessions';
 
 const RECENT_BOARD_LIMIT = 20;
 type BoardListMode = 'all' | 'favorites' | 'recent' | 'archive';
@@ -478,6 +479,7 @@ export default function Dashboard() {
             <span>{workspace?.name || 'Ваше пространство'}</span>
           </div>
           <div className="nav-actions">
+            <AccountSessions />
             <ThemePicker />
             <a href="/" className="button-quiet">
               Главная <ArrowUpRight size={13} />

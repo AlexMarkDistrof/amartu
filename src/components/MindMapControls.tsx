@@ -1,19 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Link2, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Link2,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { applyMindMapAction } from '../lib/yjs';
 import { useCanvasObjects } from '../hooks/useCanvasObjects';
-import { useCanvasStore } from '../stores/canvasStore';
+import { useCanvasStore, useMindMapDrag } from '../stores/canvasStore';
 import { ignoresBoardShortcut } from '../lib/board-keyboard';
 import {
   layoutMindMap,
   MAX_MIND_MAP_TEXT,
   mindMapBranch,
   mindMapChildren,
+  mindMapSiblings,
+  MIND_MAP_DIRECTIONS,
   MIND_MAP_ROOT,
   type MindMapAction,
 } from '../lib/mind-map.js';
 import { generateUUID } from '../utils/uuid';
-import type { CanvasObject, MindMapStyle } from '../types';
+import type { CanvasObject, MindMapDirection, MindMapStyle } from '../types';
+
+const directionLabels = { right: 'Справа', left: 'Слева', up: 'Сверху', down: 'Снизу' };
 
 export function MindMapControls() {
   const selectedIds = useCanvasStore((state) => state.selectedIds);
@@ -28,6 +42,7 @@ export function MindMapControls() {
 
 function SelectedMap({ map }: { map: CanvasObject }) {
   const { mindMapBranch: selection, selectMindMapBranch, stagePos, scale } = useCanvasStore();
+  const preview = useMindMapDrag((state) => state.position);
   const layout = useMemo(() => layoutMindMap(map.mindMapNodes), [map.mindMapNodes]);
   const active =
     layout.nodes.find(({ node }) => selection?.mapId === map.id && node.id === selection.nodeId) ??
@@ -73,25 +88,51 @@ function SelectedMap({ map }: { map: CanvasObject }) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [active.node.id, run]);
 
-  const x = stagePos.x + (map.x + active.x + active.width) * scale + 5;
-  const y = stagePos.y + (map.y + active.y + active.height / 2) * scale - 14;
+  const position = preview?.id === map.id ? preview : map;
+  const left = stagePos.x + (position.x + active.x) * scale;
+  const top = stagePos.y + (position.y + active.y) * scale;
+  const width = active.width * scale;
+  const height = active.height * scale;
+  const handles = {
+    right: [left + width + 5, top + height / 2 - 14],
+    left: [left - 33, top + height / 2 - 14],
+    up: [left + width / 2 - 14, top - 33],
+    down: [left + width / 2 - 14, top + height + 5],
+  };
+  const root = active.node.id === MIND_MAP_ROOT;
+  const directions = root ? MIND_MAP_DIRECTIONS : [active.direction];
   return (
     <>
-      {x >= 68 && x <= window.innerWidth - 30 && y >= 74 && y <= window.innerHeight - 30 && (
-        <button
-          type="button"
-          aria-label="Добавить дочернюю ветвь на холсте"
-          title="Добавить дочернюю ветвь (Tab)"
-          className="absolute z-50 grid h-7 w-7 place-items-center rounded-full border border-gray-300 bg-white text-blue-600 shadow-md"
-          style={{ left: x, top: y }}
-          onClick={() => run({ type: 'add', id: generateUUID() })}
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
-      )}
+      {directions.map((direction) => {
+        const [x, y] = handles[direction];
+        if (x < 68 || x > window.innerWidth - 30 || y < 74 || y > window.innerHeight - 30)
+          return null;
+        const label = root
+          ? `Добавить ветвь ${directionLabels[direction].toLowerCase()}`
+          : 'Добавить дочернюю ветвь на холсте';
+        return (
+          <button
+            key={direction}
+            type="button"
+            aria-label={label}
+            title={
+              root
+                ? `Добавить ветвь ${directionLabels[direction].toLowerCase()}`
+                : 'Добавить дочернюю ветвь (Tab)'
+            }
+            className="absolute z-50 grid h-7 w-7 place-items-center rounded-full border border-gray-300 bg-white text-blue-600 shadow-md"
+            style={{ left: x, top: y }}
+            onClick={() =>
+              run({ type: 'add', id: generateUUID(), direction: root ? direction : undefined })
+            }
+          >
+            <Plus size={16} aria-hidden="true" />
+          </button>
+        );
+      })}
       <section
         aria-label="Редактирование карты идей"
-        className="absolute bottom-20 right-4 z-50 w-72 max-w-[calc(100vw-24px)] space-y-2 rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-700 shadow-xl"
+        className="absolute bottom-20 right-4 z-[56] w-72 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-160px)] space-y-2 overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-700 shadow-xl"
       >
         <label className="grid gap-1">
           Ветвь карты
@@ -109,7 +150,13 @@ function SelectedMap({ map }: { map: CanvasObject }) {
             ))}
           </select>
         </label>
-        <BranchEditor key={active.node.id} map={map} branch={active.node} run={run} />
+        <BranchEditor
+          key={active.node.id}
+          map={map}
+          branch={active.node}
+          direction={active.direction}
+          run={run}
+        />
         {error && (
           <p role="alert" className="text-xs text-red-600">
             {error}
@@ -123,10 +170,12 @@ function SelectedMap({ map }: { map: CanvasObject }) {
 function BranchEditor({
   map,
   branch,
+  direction,
   run,
 }: {
   map: CanvasObject;
   branch: NonNullable<CanvasObject['mindMapNodes']>[number];
+  direction: MindMapDirection;
   run: (action: MindMapAction) => void;
 }) {
   const setMindMapLinks = useCanvasStore((state) => state.setMindMapLinks);
@@ -134,10 +183,11 @@ function BranchEditor({
   const value = draft ?? branch.text;
   const nodes = map.mindMapNodes ?? [];
   const children = mindMapChildren(nodes);
-  const siblings = branch.parentId ? (children.get(branch.parentId) ?? []) : [];
+  const siblings = mindMapSiblings(children, branch);
   const index = siblings.findIndex(({ id }) => id === branch.id);
   const descendants = new Set(mindMapBranch(children, branch.id));
   const root = branch.id === MIND_MAP_ROOT;
+  const vertical = direction === 'up' || direction === 'down';
   const options = nodes.filter((node) => !descendants.has(node.id));
   return (
     <>
@@ -192,19 +242,19 @@ function BranchEditor({
           type="button"
           className="rounded-md p-1.5 hover:bg-gray-100 disabled:opacity-40"
           disabled={index <= 0}
-          aria-label="Ветвь выше"
+          aria-label={vertical ? 'Ветвь левее' : 'Ветвь выше'}
           onClick={() => run({ type: 'reorder', delta: -1 })}
         >
-          <ArrowUp size={17} />
+          {vertical ? <ArrowLeft size={17} /> : <ArrowUp size={17} />}
         </button>
         <button
           type="button"
           className="rounded-md p-1.5 hover:bg-gray-100 disabled:opacity-40"
           disabled={index < 0 || index >= siblings.length - 1}
-          aria-label="Ветвь ниже"
+          aria-label={vertical ? 'Ветвь правее' : 'Ветвь ниже'}
           onClick={() => run({ type: 'reorder', delta: 1 })}
         >
-          <ArrowDown size={17} />
+          {vertical ? <ArrowRight size={17} /> : <ArrowDown size={17} />}
         </button>
         <button
           type="button"
@@ -238,6 +288,24 @@ function BranchEditor({
           <option value="round">Скруглённый</option>
         </select>
       </label>
+      {branch.parentId === MIND_MAP_ROOT && (
+        <label className="grid gap-1">
+          Направление ветви
+          <select
+            className="field w-full"
+            value={branch.direction ?? 'right'}
+            onChange={(event) =>
+              run({ type: 'direction', direction: event.target.value as MindMapDirection })
+            }
+          >
+            {MIND_MAP_DIRECTIONS.map((direction) => (
+              <option key={direction} value={direction}>
+                {directionLabels[direction]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {!root && (
         <label className="grid gap-1">
           Родительская ветвь

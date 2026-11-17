@@ -147,6 +147,43 @@ test('компоновка сохраняет промежутки и перен
   assert.equal(layoutMindMap(collapsed).nodes.length, 1);
 });
 
+test('направления разводят поддеревья по четырём сторонам и сохраняются в Yjs', () => {
+  const left = { ...first, direction: 'left' };
+  const right = createMindMapNode('right', 'root', 'Справа');
+  const up = { ...createMindMapNode('up', 'root', 'Сверху'), direction: 'up' };
+  const down = { ...createMindMapNode('down', 'root', 'Снизу'), direction: 'down' };
+  const nodes = [root, left, child, right, up, down];
+  const figure = (id, values = nodes) =>
+    layoutMindMap(values).nodes.find(({ node }) => node.id === id);
+  const center = figure('root');
+  assert.ok(figure('first').x + figure('first').width < center.x);
+  assert.ok(figure('child').x < figure('first').x);
+  assert.ok(figure('right').x > center.width);
+  assert.ok(figure('up').y + figure('up').height < center.y);
+  assert.ok(figure('down').y > center.height);
+  const redirected = changeMindMap(nodes, first.id, { type: 'direction', direction: 'up' }).nodes;
+  assert.ok(figure('child', redirected).y < figure('first', redirected).y);
+  assert.throws(() => validateMindMap([root, { ...first, direction: 'other' }]));
+  assert.throws(() => changeMindMap(nodes, child.id, { type: 'direction', direction: 'up' }));
+
+  const doc = new Y.Doc();
+  try {
+    const maps = doc.getMap('mindmaps');
+    const map = new Y.Map();
+    maps.set('map', map);
+    for (const node of redirected) {
+      const record = new Y.Map();
+      map.set(node.id, record);
+      writeMindMapNode(record, node);
+    }
+    const persisted = projectMindMap({ id: 'map', type: 'mindmap' }, maps).mindMapNodes;
+    assert.equal(persisted.find(({ id }) => id === first.id).direction, 'up');
+    assert.equal(figure('child', persisted).direction, 'up');
+  } finally {
+    doc.destroy();
+  }
+});
+
 test('Yjs объединяет одновременную смену стиля и текста одной ветви', () => {
   const left = new Y.Doc();
   const right = new Y.Doc();

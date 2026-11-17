@@ -20,6 +20,10 @@ export type ToolType =
 export type LibraryMode = 'templates' | 'tools';
 export type MindMapBranchRef = { mapId: string; nodeId: string };
 
+export const useMindMapDrag = create<{ position: { id: string; x: number; y: number } | null }>(
+  () => ({ position: null }),
+);
+
 interface CanvasState {
   scale: number;
   stagePos: { x: number; y: number };

@@ -1,4 +1,4 @@
-import type { CanvasObject, MindMapNode, MindMapStyle } from '../types';
+import type { CanvasObject, MindMapDirection, MindMapNode, MindMapStyle } from '../types';
 
 export const MIND_MAP_ROOT: 'root';
 export const MIND_MAPS_KEY: 'mindmaps';
@@ -7,6 +7,7 @@ export const MAX_MIND_MAP_DEPTH: number;
 export const MAX_MIND_MAP_TEXT: number;
 export const MAX_MIND_MAP_LINKS: number;
 export const MIND_MAP_STYLES: readonly MindMapStyle[];
+export const MIND_MAP_DIRECTIONS: readonly MindMapDirection[];
 export function isMindMapLinkTarget(
   object: CanvasObject | undefined,
 ): object is CanvasObject & { type: 'document' | 'table' };
@@ -20,11 +21,16 @@ export function createMindMapNode(
 export function validateMindMap(values: unknown): MindMapNode[];
 export function resolveMindMap(values: Iterable<unknown>): MindMapNode[];
 export function mindMapChildren(nodes: MindMapNode[]): Map<string, MindMapNode[]>;
+export function mindMapSiblings(
+  children: ReadonlyMap<string, MindMapNode[]>,
+  node: MindMapNode,
+): MindMapNode[];
 export function mindMapBranch(children: ReadonlyMap<string, MindMapNode[]>, id: string): string[];
 export type MindMapAction =
-  | { type: 'add'; id: string; sibling?: boolean }
+  | { type: 'add'; id: string; sibling?: boolean; direction?: MindMapDirection }
   | { type: 'edit'; text: string }
   | { type: 'style'; style: MindMapStyle }
+  | { type: 'direction'; direction: MindMapDirection }
   | { type: 'toggle' }
   | { type: 'link' | 'unlink'; objectId: string }
   | { type: 'remove' }
@@ -47,6 +53,7 @@ export function layoutMindMap(values?: MindMapNode[]): {
     y: number;
     width: number;
     height: number;
+    direction: MindMapDirection;
     label: string;
     hasChildren: boolean;
   }[];

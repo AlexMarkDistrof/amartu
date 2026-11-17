@@ -1674,7 +1674,7 @@ test('edit a mind map tree on the canvas and undo a branch deletion', async ({ p
     await expect(text).toHaveValue(value);
   };
   await rename('Запуск проекта');
-  await page.getByRole('button', { name: 'Добавить дочернюю ветвь на холсте' }).click();
+  await page.getByRole('button', { name: 'Добавить ветвь справа' }).click();
   await expect(text).toHaveValue('Новая ветвь');
   await rename('Исследование');
   const research = await branches.inputValue();
@@ -3173,6 +3173,56 @@ test('align a group with structured objects and format its shapes as one selecti
   await page.keyboard.up('Shift');
   await expect(align).toHaveCount(0);
   expect(await exportObjects(page)).toEqual(original);
+});
+
+test('move mind-map handles with the canvas drag and keep independent branch directions', async ({
+  page,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `map-directions-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Направления ветвей');
+  await page.getByRole('button', { name: 'Карта идей', exact: true }).click();
+  await page.mouse.click(320, 260);
+  const handle = (direction) => page.getByRole('button', { name: `Добавить ветвь ${direction}` });
+  const right = handle('справа');
+  const before = await right.boundingBox();
+  await page.mouse.move(350, 280);
+  await page.mouse.down();
+  await page.mouse.move(414, 320, { steps: 5 });
+  const moved = { x: before.x + 64, y: before.y + 40 };
+  await expect.poll(() => right.boundingBox()).toMatchObject(moved);
+  await page.mouse.up();
+  await expectSaved(page);
+  await expect.poll(() => right.boundingBox()).toMatchObject(moved);
+
+  const branches = page.getByRole('combobox', { name: 'Ветвь карты' });
+  const direction = page.getByRole('combobox', { name: 'Направление ветви' });
+  await handle('слева').click();
+  await expect(direction).toHaveValue('left');
+  await direction.selectOption('down');
+  await expect(direction).toHaveValue('down');
+  await page.getByTitle('Отменить (Ctrl+Z)').click();
+  await expect(direction).toHaveValue('left');
+  await page.getByTitle('Повторить (Ctrl+Shift+Z)').click();
+  await expect(direction).toHaveValue('down');
+  for (const side of ['слева', 'справа', 'сверху']) {
+    await branches.selectOption('root');
+    await handle(side).click();
+  }
+  await branches.selectOption('root');
+  await page.screenshot({ path: testInfo.outputPath('four-sided-mind-map.png') });
+  await expectSaved(page);
+  await page.reload();
+  await expectSaved(page);
+  const [map] = await exportObjects(page);
+  expect(map).toMatchObject({ x: 384, y: 300 });
+  expect(
+    map.mindMapNodes
+      .filter(({ parentId }) => parentId === 'root')
+      .map(({ direction }) => direction)
+      .sort(),
+  ).toEqual(['down', 'left', 'right', 'up']);
 });
 
 async function touchInput(page) {

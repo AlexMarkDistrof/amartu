@@ -5,6 +5,7 @@ export const MAX_MIND_MAP_DEPTH = 24;
 export const MAX_MIND_MAP_TEXT = 180;
 export const MAX_MIND_MAP_LINKS = 8;
 export const MIND_MAP_STYLES = ['plain', 'box', 'round'];
+export const MIND_MAP_DIRECTIONS = ['right', 'left', 'up', 'down'];
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 const linkPrefix = 'object:';
@@ -24,7 +25,7 @@ export function isMindMapLinkTarget(object) {
 
 export function readMindMapNode(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { id, parentId, text, order, collapsed, style, linkedObjectIds } = value;
+  const { id, parentId, text, order, collapsed, style, direction, linkedObjectIds } = value;
   if (
     typeof id !== 'string' ||
     !idPattern.test(id) ||
@@ -36,7 +37,8 @@ export function readMindMapNode(value) {
     !Number.isSafeInteger(order) ||
     Math.abs(order) > 1_000_000 ||
     typeof collapsed !== 'boolean' ||
-    !MIND_MAP_STYLES.includes(style)
+    !MIND_MAP_STYLES.includes(style) ||
+    (direction !== undefined && (id === MIND_MAP_ROOT || !MIND_MAP_DIRECTIONS.includes(direction)))
   )
     return null;
   if (
@@ -54,6 +56,7 @@ export function readMindMapNode(value) {
     order,
     collapsed,
     style,
+    ...(direction !== undefined && { direction }),
     ...(linkedObjectIds?.length && { linkedObjectIds }),
   };
 }
@@ -119,6 +122,14 @@ export function mindMapChildren(nodes) {
   return children;
 }
 
+export function mindMapSiblings(children, node) {
+  const siblings = children.get(node.parentId) ?? [];
+  if (node.parentId !== MIND_MAP_ROOT) return siblings;
+  return siblings.filter(
+    (sibling) => (sibling.direction ?? 'right') === (node.direction ?? 'right'),
+  );
+}
+
 export function mindMapBranch(children, id) {
   const ids = [id];
   const seen = new Set(ids);
@@ -134,6 +145,7 @@ export function mindMapBranch(children, id) {
 
 const X_STEP = 268;
 const Y_GAP = 18;
+const BRANCH_GAP = 52;
 
 function wrappedLabel(value, width) {
   const text = value.trim() || 'Без названия';
@@ -175,7 +187,7 @@ export function layoutMindMap(values) {
   const placed = [];
   const paths = [];
 
-  function measure(node, depth = 0) {
+  function nodeBox(node, depth) {
     const width = depth ? 190 : 216;
     const linkSpace = node.linkedObjectIds
       ? node.collapsed && children.has(node.id)
@@ -184,60 +196,100 @@ export function layoutMindMap(values) {
       : 0;
     const lines = wrappedLabel(node.text, width - 24 - linkSpace);
     const height = Math.max(44, lines.length * 20 + 20);
+    return { node, depth, width, height, label: lines.join('\n') };
+  }
+
+  function measure(node, depth, vertical) {
+    const box = nodeBox(node, depth);
     const branches = node.collapsed
       ? []
-      : (children.get(node.id) ?? []).map((child) => measure(child, depth + 1));
-    const groupHeight =
-      branches.reduce((total, branch) => total + branch.span, 0) +
-      Math.max(0, branches.length - 1) * Y_GAP;
+      : (children.get(node.id) ?? []).map((child) => measure(child, depth + 1, vertical));
+    const groupSpan = spanOf(branches);
     return {
-      node,
-      depth,
-      width,
-      height,
-      label: lines.join('\n'),
-      span: Math.max(height, groupHeight),
-      groupHeight,
+      ...box,
+      span: Math.max(vertical ? box.width : box.height, groupSpan),
+      groupSpan,
       branches,
     };
   }
 
-  function place(item, centerY, parent) {
+  function spanOf(branches) {
+    return (
+      branches.reduce((total, branch) => total + branch.span, 0) +
+      Math.max(0, branches.length - 1) * Y_GAP
+    );
+  }
+
+  function place(item, center, start, direction, parent) {
     const { node, depth, width, height, label } = item;
-    const x = depth * X_STEP;
+    const vertical = direction === 'up' || direction === 'down';
+    const x = vertical ? center - width / 2 : start - (direction === 'left' ? width : 0);
+    const y = vertical ? start - (direction === 'up' ? height : 0) : center - height / 2;
     placed.push({
       node,
       depth,
       x,
-      y: centerY - height / 2,
+      y,
       width,
       height,
       label,
+      direction,
       hasChildren: children.has(node.id),
     });
-    if (parent) {
-      const middle = parent.x + (x - parent.x) / 2;
-      paths.push({
-        id: node.id,
-        points: [parent.x, parent.y, middle, parent.y, middle, centerY, x, centerY],
-      });
-    }
-    let top = centerY - item.groupHeight / 2;
+    const middle = (parent.edge + start) / 2;
+    paths.push({
+      id: node.id,
+      points: vertical
+        ? [parent.center, parent.edge, parent.center, middle, center, middle, center, start]
+        : [parent.edge, parent.center, middle, parent.center, middle, center, start, center],
+    });
+    let edge = center - item.groupSpan / 2;
+    const end = { right: x + width, left: x, up: y, down: y + height }[direction];
+    const next = vertical
+      ? end + (direction === 'down' ? BRANCH_GAP : -BRANCH_GAP)
+      : start + (direction === 'right' ? X_STEP : -X_STEP);
     for (const branch of item.branches) {
-      place(branch, top + branch.span / 2, { x: x + width, y: centerY });
-      top += branch.span + Y_GAP;
+      place(branch, edge + branch.span / 2, next, direction, { center, edge: end });
+      edge += branch.span + Y_GAP;
     }
   }
 
-  const root = measure(nodes[0]);
-  place(root, root.height / 2);
+  const root = nodeBox(nodes[0], 0);
+  placed.push({ ...root, x: 0, y: 0, direction: 'right', hasChildren: children.has(root.node.id) });
+  const first = root.node.collapsed ? [] : (children.get(root.node.id) ?? []);
+  const sides = MIND_MAP_DIRECTIONS.map((direction) => {
+    const vertical = direction === 'up' || direction === 'down';
+    const branches = first
+      .filter((node) => (node.direction ?? 'right') === direction)
+      .map((node) => measure(node, 1, vertical));
+    return { direction, vertical, branches, span: spanOf(branches) };
+  });
+  const verticalWidth = Math.max(
+    ...sides.filter(({ vertical }) => vertical).map(({ span }) => span),
+  );
+  const horizontalStart = Math.max(X_STEP, root.width / 2 + verticalWidth / 2 + BRANCH_GAP);
+  for (const { direction, vertical, branches, span } of sides) {
+    const center = (vertical ? root.width : root.height) / 2;
+    const parent = { right: root.width, left: 0, up: 0, down: root.height }[direction];
+    const start = {
+      right: horizontalStart,
+      left: root.width - horizontalStart,
+      up: -BRANCH_GAP,
+      down: root.height + BRANCH_GAP,
+    }[direction];
+    let edge = center - span / 2;
+    for (const branch of branches) {
+      place(branch, edge + branch.span / 2, start, direction, { center, edge: parent });
+      edge += branch.span + Y_GAP;
+    }
+  }
   return { nodes: placed, paths };
 }
 
 export function mindMapBounds(object) {
   const layout = layoutMindMap(object.mindMapNodes);
   return {
-    left: object.x,
+    left: object.x + Math.min(...layout.nodes.map((item) => item.x)),
     right: object.x + Math.max(...layout.nodes.map((item) => item.x + item.width)),
     top: object.y + Math.min(...layout.nodes.map((item) => item.y)),
     bottom: object.y + Math.max(...layout.nodes.map((item) => item.y + item.height)),
@@ -274,6 +326,8 @@ export function changeMindMap(nodes, id, action) {
       const insertAt =
         action.sibling && node.parentId ? siblings.indexOf(node) + 1 : siblings.length;
       const newNode = createMindMapNode(action.id, parent, 'Новая ветвь');
+      const direction = action.direction ?? (action.sibling ? node.direction : undefined);
+      if (parent === MIND_MAP_ROOT && direction !== undefined) newNode.direction = direction;
       const ordered = [...siblings];
       ordered.splice(insertAt, 0, newNode);
       const order = new Map(ordered.map((item, index) => [item.id, index]));
@@ -293,6 +347,11 @@ export function changeMindMap(nodes, id, action) {
       break;
     case 'style':
       next = patch({ style: action.style });
+      break;
+    case 'direction':
+      if (node.parentId !== MIND_MAP_ROOT || !MIND_MAP_DIRECTIONS.includes(action.direction))
+        throw new Error('Выберите направление ветви центральной идеи.');
+      next = patch({ direction: action.direction });
       break;
     case 'toggle':
       next = patch({ collapsed: !node.collapsed });
@@ -319,9 +378,10 @@ export function changeMindMap(nodes, id, action) {
     }
     case 'reorder': {
       const siblings = [...(children.get(node.parentId) ?? [])];
+      const sameSide = mindMapSiblings(children, node);
       const from = siblings.indexOf(node);
-      const to = from + action.delta;
-      if (from < 0 || to < 0 || to >= siblings.length) break;
+      const to = siblings.indexOf(sameSide[sameSide.indexOf(node) + action.delta]);
+      if (from < 0 || to < 0) break;
       [siblings[from], siblings[to]] = [siblings[to], siblings[from]];
       const order = new Map(siblings.map((item, index) => [item.id, index]));
       next = nodes.map((item) =>
@@ -363,6 +423,7 @@ export function projectMindMap(object, maps) {
     for (const [id, record] of entries) {
       if (!record || typeof record.get !== 'function') continue;
       const position = record.get('position');
+      const direction = record.get('direction');
       const linkedObjectIds = [];
       for (const key of record.keys()) {
         if (!key.startsWith(linkPrefix) || record.get(key) !== true) continue;
@@ -376,6 +437,8 @@ export function projectMindMap(object, maps) {
         text: record.get('text'),
         collapsed: record.get('collapsed'),
         style: record.get('style'),
+        direction:
+          id !== MIND_MAP_ROOT && MIND_MAP_DIRECTIONS.includes(direction) ? direction : undefined,
         linkedObjectIds: linkedObjectIds.sort().slice(0, MAX_MIND_MAP_LINKS),
       };
     }
@@ -389,6 +452,10 @@ export function writeMindMapNode(record, node, before) {
     record.set('position', { parentId: node.parentId, order: node.order });
   for (const field of ['text', 'collapsed', 'style']) {
     if (!before || before[field] !== node[field]) record.set(field, node[field]);
+  }
+  if (node.direction !== before?.direction) {
+    if (node.direction === undefined) record.delete('direction');
+    else record.set('direction', node.direction);
   }
   const links = node.linkedObjectIds ?? [];
   const oldLinks = before?.linkedObjectIds ?? [];

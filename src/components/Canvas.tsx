@@ -9,7 +9,7 @@ import type { KonvaEventObject, Node } from 'konva/lib/Node';
 import type { Stage as StageNode } from 'konva/lib/Stage';
 import type { Transformer as TransformerNode } from 'konva/lib/shapes/Transformer';
 import { Stage, Layer, Group, Rect, Shape, Transformer, Arrow, Line } from 'react-konva';
-import { useCanvasStore } from '../stores/canvasStore';
+import { useCanvasStore, useMindMapDrag } from '../stores/canvasStore';
 import type { MindMapBranchRef } from '../stores/canvasStore';
 import type { CanvasObject } from '../types';
 import { generateUUID } from '../utils/uuid';
@@ -753,6 +753,14 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
   });
 
   function previewDrag(gesture: DragGesture, updates: Map<string, CanvasObject>) {
+    const { selectedIds } = useCanvasStore.getState();
+    const moved = selectedIds.length === 1 ? updates.get(selectedIds[0]) : undefined;
+    const preview = useMindMapDrag.getState().position;
+    if (moved?.type === 'mindmap') {
+      const { id, x, y } = moved;
+      if (preview?.id !== id || preview.x !== x || preview.y !== y)
+        useMindMapDrag.setState({ position: { id, x, y } });
+    } else if (preview) useMindMapDrag.setState({ position: null });
     const layer = objectLayerRef.current;
     if (!layer) return;
     const previewObjects = {
@@ -818,6 +826,7 @@ export function Canvas({ readOnly = false }: { readOnly?: boolean }) {
     undoManager.stopCapturing();
     ydoc.transact(() => updates.forEach((object, id) => objectsMap.set(id, object)));
     undoManager.stopCapturing();
+    if (useMindMapDrag.getState().position) useMindMapDrag.setState({ position: null });
   }
 
   const handleTransformEnd = (id: string, e: KonvaEventObject<Event>) => {

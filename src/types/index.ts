@@ -1,4 +1,5 @@
 export type MindMapStyle = 'plain' | 'box' | 'round';
+export type MindMapDirection = 'right' | 'left' | 'up' | 'down';
 
 export interface MindMapNode {
   id: string;
@@ -7,6 +8,7 @@ export interface MindMapNode {
   order: number;
   collapsed: boolean;
   style: MindMapStyle;
+  direction?: MindMapDirection;
   linkedObjectIds?: string[];
 }
 

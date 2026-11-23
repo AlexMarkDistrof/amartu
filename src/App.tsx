@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { TextEditor } from './components/TextEditor';
@@ -21,6 +21,7 @@ import { KanbanEditor } from './components/KanbanEditor';
 import { TableEditor } from './components/TableEditor';
 import { DocumentEditor } from './components/DocumentEditor';
 import { ObjectArrangement } from './components/ObjectArrangement';
+import { BoardPresentation } from './components/BoardPresentation';
 
 function App({
   title,
@@ -40,6 +41,8 @@ function App({
   const readOnly = currentRole !== 'owner' && currentRole !== 'editor';
   const [showMinimap, setShowMinimap] = useState(false);
   const [arrangementOpen, setArrangementOpen] = useState(false);
+  const [presenting, setPresenting] = useState(false);
+  const presentationTrigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const user = getLocalUser();
@@ -71,52 +74,63 @@ function App({
 
   return (
     <div className="editor-shell theme-scope relative w-screen h-screen overflow-hidden select-none">
-      <BoardHeader
-        readOnly={readOnly}
-        title={title}
-        workspaceId={workspaceId}
-        onTitleChanged={onTitleChanged}
-        onOpenArrangement={() => setArrangementOpen(true)}
-      />
-      {!readOnly && <Toolbar />}
-      <SyncStatus />
-      {!readOnly && <SelectionMenu onOpenArrangement={() => setArrangementOpen(true)} />}
-      {!readOnly && <MindMapControls />}
-      <MindMapLinksDialog readOnly={readOnly} />
-      <KanbanEditor readOnly={readOnly} />
-      <TableEditor readOnly={readOnly} />
-      <DocumentEditor readOnly={readOnly} />
-      {!readOnly && <TextEditor />}
-      <ZoomControls showMinimap={showMinimap} onMinimapChange={setShowMinimap} />
-      <RemoteCursors />
-      {!showMinimap && (
-        <aside className="editor-assistant" aria-label="Будущий помощник">
-          <Sparkles size={17} />
-          <span>
-            Здесь будет помощник<small>Чат появится в будущем обновлении</small>
-          </span>
-        </aside>
-      )}
-      {syncConfig.managed && <CommentsPanel role={currentRole} />}
-
-      {!readOnly && contextMenu && (
-        <ContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          onClose={() => setContextMenu(null)}
-          onOpenTemplates={() => setLibraryMode('templates')}
+      <div hidden={presenting}>
+        <BoardHeader
+          readOnly={readOnly}
+          title={title}
+          workspaceId={workspaceId}
+          onTitleChanged={onTitleChanged}
           onOpenArrangement={() => setArrangementOpen(true)}
+          onPresent={() => setPresenting(true)}
+          presentationRef={presentationTrigger}
+        />
+        {!readOnly && <Toolbar />}
+        <SyncStatus />
+        {!readOnly && <SelectionMenu onOpenArrangement={() => setArrangementOpen(true)} />}
+        {!readOnly && <MindMapControls />}
+        <MindMapLinksDialog readOnly={readOnly} />
+        <KanbanEditor readOnly={readOnly} />
+        <TableEditor readOnly={readOnly} />
+        <DocumentEditor readOnly={readOnly} />
+        {!readOnly && <TextEditor />}
+        <ZoomControls showMinimap={showMinimap} onMinimapChange={setShowMinimap} />
+        <RemoteCursors />
+        {!showMinimap && (
+          <aside className="editor-assistant" aria-label="Будущий помощник">
+            <Sparkles size={17} />
+            <span>
+              Здесь будет помощник<small>Чат появится в будущем обновлении</small>
+            </span>
+          </aside>
+        )}
+        {syncConfig.managed && <CommentsPanel role={currentRole} />}
+
+        {!readOnly && contextMenu && (
+          <ContextMenu
+            x={contextMenu.x}
+            y={contextMenu.y}
+            onClose={() => setContextMenu(null)}
+            onOpenTemplates={() => setLibraryMode('templates')}
+            onOpenArrangement={() => setArrangementOpen(true)}
+          />
+        )}
+        {!readOnly && arrangementOpen && (
+          <ObjectArrangement onClose={() => setArrangementOpen(false)} />
+        )}
+
+        {!readOnly && libraryMode && (
+          <TemplatesModal initialMode={libraryMode} onClose={() => setLibraryMode(null)} />
+        )}
+      </div>
+      {presenting && (
+        <BoardPresentation
+          onClose={() => {
+            setPresenting(false);
+            requestAnimationFrame(() => presentationTrigger.current?.focus());
+          }}
         />
       )}
-      {!readOnly && arrangementOpen && (
-        <ObjectArrangement onClose={() => setArrangementOpen(false)} />
-      )}
-
-      {!readOnly && libraryMode && (
-        <TemplatesModal initialMode={libraryMode} onClose={() => setLibraryMode(null)} />
-      )}
-
-      <Canvas readOnly={readOnly} />
+      <Canvas readOnly={readOnly || presenting} />
     </div>
   );
 }

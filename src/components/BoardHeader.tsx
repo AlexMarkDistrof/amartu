@@ -10,8 +10,9 @@ import {
   ImageDown,
   ImagePlus,
   FileSpreadsheet,
+  Presentation,
 } from 'lucide-react';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type RefObject } from 'react';
 import { syncConfig } from '../lib/config';
 import {
   getBoardRole,
@@ -55,6 +56,8 @@ import { emptyTable, tableSize } from '../lib/board-table.js';
 import { DOCUMENT_SIZE, emptyDocument } from '../lib/board-document.js';
 import { isMindMapLinkTarget } from '../lib/mind-map.js';
 import { remapGroupIds } from '../lib/board-groups.js';
+import { useCanvasObjects } from '../hooks/useCanvasObjects';
+import { presentationFrames } from '../lib/board-presentation';
 import type { CanvasObject, TableData } from '../types';
 
 export function BoardHeader({
@@ -63,12 +66,16 @@ export function BoardHeader({
   workspaceId,
   onTitleChanged,
   onOpenArrangement,
+  onPresent,
+  presentationRef,
 }: {
   readOnly?: boolean;
   title?: string;
   workspaceId?: string;
   onTitleChanged?: (title: string) => void;
   onOpenArrangement: () => void;
+  onPresent: () => void;
+  presentationRef: RefObject<HTMLButtonElement>;
 }) {
   const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -89,6 +96,7 @@ export function BoardHeader({
   const canRename = syncConfig.managed && !readOnly && onTitleChanged;
   const boardMenu = useBoardActions();
   const hasSelection = useCanvasStore((state) => state.selectedIds.length > 0);
+  const hasFrames = presentationFrames(useCanvasObjects()).length > 0;
   const dashboardUrl = `/?dashboard=1${workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : ''}`;
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
@@ -356,6 +364,19 @@ export function BoardHeader({
         <small>Amartu</small>
       </div>
       <BoardSearch />
+      {hasFrames && (
+        <button
+          ref={presentationRef}
+          type="button"
+          className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+          aria-label="Презентация фреймов"
+          aria-haspopup="dialog"
+          title="Презентация фреймов"
+          onClick={onPresent}
+        >
+          <Presentation size={17} aria-hidden="true" />
+        </button>
+      )}
       {renameOpen && canRename && (
         <RenameBoardDialog
           boardId={boardId}

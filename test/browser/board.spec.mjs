@@ -2022,6 +2022,178 @@ test('search the open board and jump to matching branches, document blocks and t
   }
 });
 
+test('present frames with keyboard, restore the camera and allow mobile readers', async ({
+  page,
+  browser,
+  app,
+}, testInfo) => {
+  const suffix = randomUUID();
+  await register(page, app, `presentation-owner-${suffix}@example.test`, 'Автор');
+  await createBoard(page, suffix, 'Презентация проекта');
+  const boardUrl = page.url();
+  const launch = (tab) => tab.getByRole('button', { name: 'Презентация фреймов', exact: true });
+  const dialog = (tab) => tab.getByRole('dialog', { name: 'Презентация фреймов' });
+  const picker = (tab) => dialog(tab).getByRole('combobox', { name: 'Фрейм презентации' });
+  await expect(launch(page)).toHaveCount(0);
+
+  const objects = [
+    {
+      id: 'first',
+      type: 'frame',
+      x: 300,
+      y: 210,
+      width: 480,
+      height: 300,
+      text: 'План',
+      zIndex: 1,
+      color: '#ffe7a0',
+    },
+    {
+      id: 'second',
+      type: 'frame',
+      x: 2400,
+      y: -300,
+      width: 1200,
+      height: 220,
+      text: 'Обсуждение',
+      zIndex: 2,
+      color: '#bfdbfe',
+    },
+    {
+      id: 'third',
+      type: 'frame',
+      x: -1500,
+      y: 1800,
+      width: 260,
+      height: 800,
+      text: 'Итоги',
+      zIndex: 3,
+      color: '#bbf7d0',
+    },
+    {
+      id: 'sticky',
+      type: 'sticky',
+      x: 340,
+      y: 250,
+      width: 140,
+      height: 120,
+      text: 'Цель встречи',
+      zIndex: 4,
+      color: '#ffffff',
+    },
+    {
+      id: 'wide-sticky',
+      type: 'sticky',
+      x: 2490,
+      y: -260,
+      width: 280,
+      height: 140,
+      text: 'Вопросы команды',
+      zIndex: 5,
+      color: '#ffffff',
+    },
+    {
+      id: 'tall-sticky',
+      type: 'sticky',
+      x: -1470,
+      y: 1840,
+      width: 190,
+      height: 160,
+      text: 'Следующие шаги',
+      zIndex: 6,
+      color: '#ffffff',
+    },
+  ];
+  await page.getByLabel('Импорт файла доски').setInputFiles({
+    name: 'presentation.amartu.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'amartu', version: 1, objects })),
+  });
+  await expect(page.getByText('Добавлено объектов — 6.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click();
+  await expectSaved(page);
+  const original = await exportObjects(page);
+  await page.getByRole('button', { name: 'Увеличить масштаб' }).click();
+  await page.getByRole('button', { name: 'Миникарта', exact: true }).click();
+  const outline = page.locator('.minimap-viewport');
+  const originalView = await outline.getAttribute('style');
+  await expect(page.getByTitle('Сбросить масштаб')).toHaveText('120%');
+  await launch(page).click();
+  await expect(picker(page).locator('option:checked')).toHaveText('1. План');
+  await expect(dialog(page).getByRole('button', { name: 'Предыдущий фрейм' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Стикер', exact: true })).toBeHidden();
+  await dialog(page).getByRole('button', { name: 'Следующий фрейм' }).click();
+  await expect(picker(page).locator('option:checked')).toHaveText('2. Обсуждение');
+  const mask = dialog(page).locator('.presentation-mask');
+  const wide = await mask.boundingBox();
+  expect(wide.width / wide.height).toBeCloseTo(1200 / 220, 2);
+  await dialog(page).getByRole('button', { name: 'Следующий фрейм' }).press('End');
+  await expect(picker(page).locator('option:checked')).toHaveText('3. Итоги');
+  await expect(dialog(page).getByRole('button', { name: 'Следующий фрейм' })).toBeDisabled();
+  await dialog(page).getByRole('button', { name: 'Завершить презентацию' }).press('Home');
+  await expect(picker(page).locator('option:checked')).toHaveText('1. План');
+  await dialog(page).getByRole('button', { name: 'Завершить презентацию' }).press('ArrowRight');
+  await expect(picker(page).locator('option:checked')).toHaveText('2. Обсуждение');
+  await page.screenshot({ path: testInfo.outputPath('frame-presentation-desktop.png') });
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(launch(page)).toBeFocused();
+  await expect(page.getByTitle('Сбросить масштаб')).toHaveText('120%');
+  await expect(outline).toHaveAttribute('style', originalView);
+  expect(await exportObjects(page)).toEqual(original);
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  try {
+    const reader = await context.newPage();
+    const email = `presentation-reader-${suffix}@example.test`;
+    await register(reader, app, email, 'Читатель');
+    const boardId = new URL(boardUrl).searchParams.get('board');
+    const { board } = await (
+      await page.request.get(`${app.config.apiUrl}/api/boards/${boardId}`)
+    ).json();
+    const response = await page.request.post(
+      `${app.config.apiUrl}/api/workspaces/${board.workspaceId}/members`,
+      {
+        headers: { origin: app.origin },
+        data: { email, role: 'viewer' },
+      },
+    );
+    expect(response.ok()).toBeTruthy();
+    await reader.goto(boardUrl);
+    await expect(reader.getByRole('status').getByText('Просмотр')).toBeVisible();
+    await launch(reader).click();
+    await picker(reader).selectOption({ label: '3. Итоги' });
+    const fit = async () => {
+      const box = await dialog(reader).locator('.presentation-mask').boundingBox();
+      return (
+        box &&
+        box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= 360 &&
+        box.y + box.height <= reader.viewportSize().height - 80
+      );
+    };
+    await expect.poll(fit).toBeTruthy();
+    await reader.screenshot({ path: testInfo.outputPath('frame-presentation-mobile.png') });
+    await reader.setViewportSize({ width: 360, height: 580 });
+    await expect.poll(fit).toBeTruthy();
+    await reader.keyboard.press('Delete');
+    await reader.keyboard.press('KeyN');
+    await dialog(reader).getByRole('button', { name: 'Завершить презентацию' }).click();
+    await expect(dialog(reader)).toHaveCount(0);
+    expect(await exportObjects(reader)).toEqual(original);
+    await launch(reader).click();
+    await page.keyboard.press('Delete');
+    await expect(dialog(reader).getByText('На доске больше нет фреймов.')).toBeVisible();
+    await reader.keyboard.press('Escape');
+    await expect(dialog(reader)).toHaveCount(0);
+    await page.getByTitle('Отменить (Ctrl+Z)').click();
+    expect(await exportObjects(page)).toEqual(original);
+  } finally {
+    await context.close();
+  }
+});
+
 test('navigate the board minimap with zoom, keyboard and a reader tap', async ({
   page,
   browser,
